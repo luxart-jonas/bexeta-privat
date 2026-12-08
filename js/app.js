@@ -111,6 +111,10 @@ function markierePflicht(root = document) {
 for (const ereignis of ['input', 'change']) document.addEventListener(ereignis, (e) => { if (e.target.matches?.('[data-pflicht], [data-pflicht-gruppe]')) markierePflicht(); }, true);
 new MutationObserver(() => markierePflicht()).observe(document.body, { childList: true, subtree: true });
 
+// ---------- Kauf/Lizenz vorerst aus ----------
+/** Kauf, Lizenzcode und „Jetzt kaufen“ sind vorerst ausgeblendet. Später wieder einschalten: true. */
+const KAUF_AKTIV = false;
+
 // ---------- Daten-Cache ----------
 const state = { profil: null, kunden: [], projekte: [], leistungen: [], einheiten: [], monat: null, gewaehlt: heute() };
 async function ladeStammdaten() {
@@ -128,8 +132,35 @@ function kaufKnopf() {
     k.onclick = () => toast('Der Kauf ist bald hier möglich.');
     document.body.append(k);
   }
-  document.body.classList.toggle('demo', istTest());
+  document.body.classList.toggle('demo', KAUF_AKTIV && istTest());
 }
+/**
+ * „Starten“ auf dem Startbildschirm: Bexeta läuft ab jetzt als volle Version (ohne Lizenz/Konto) und
+ * fragt nie wieder „Testen oder Starten“. Rückgängig nur über Profil → Entwickler → „Alles zurücksetzen“.
+ */
+async function richtigStarten() {
+  await db.speichere('meta', { status: 'aktiv', quelle: 'start', seit: new Date().toISOString() }, 'lizenz');
+  await db.speichere('meta', 'gesehen', 'rundgang');
+  await db.speichere('meta', 'gezeigt', 'vollEinrichtung');
+  await ladeStammdaten();
+  state.rundgangGeprueft = true;
+  starteRundgang(0);   // ohne Testversion = „Willkommen in der Vollversion“ → Einrichtung mit echten Daten
+}
+/** Alle Daten auf diesem Gerät löschen und neu laden (Entwickler → „Alles zurücksetzen“, Test → „Richtig starten“). */
+async function allesLoeschenUndNeu(danachStarten = false) {
+  await db.alleDatenLoeschen();
+  for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister();
+  for (const k of (await caches?.keys?.()) || []) await caches.delete(k);
+  if (danachStarten) sessionStorage.setItem('bexeta-direkt-starten', '1');
+  location.replace(location.pathname); // ohne #… neu starten
+}
+const richtigStartenKnopf = (klasse = 'primaer klein') => `<button type="button" class="${klasse}" data-richtig-starten>Richtig starten…</button>`;
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest?.('[data-richtig-starten]')) return;
+  e.preventDefault();
+  if (!window.confirm('Testphase beenden und Bexeta richtig starten?\n\nDabei werden alle Testdaten auf diesem Gerät gelöscht (Test-Rechnungen, Kunden, Positionen, Profil). Danach beginnt die Einrichtung mit deinen echten Daten.')) return;
+  try { await allesLoeschenUndNeu(true); } catch (err) { toast(err.message); }
+});
 const projekt = (id) => state.projekte.find((p) => p.id === id);
 const kunde = (id) => state.kunden.find((k) => k.id === id);
 const leistung = (id) => state.leistungen.find((l) => l.id === id);
@@ -559,9 +590,9 @@ function zeigeIntro(weiter) {
       <div class="intro-text">
         <div class="intro-marke"><span class="intro-logo">B</span>Bexeta</div>
         <div class="intro-kopf"><h1 class="intro-titel"><span>Rechnung fertig,</span> <span>bevor der Kaffee</span> <span>kalt ist.</span></h1>
-          <div class="intro-bumper" aria-label="Kein Abo. Nur 49 Euro."><span class="intro-bumper-in"><small>Kein Abo.</small><b>Nur 49.–</b></span></div></div>
+          ${KAUF_AKTIV ? '<div class="intro-bumper" aria-label="Kein Abo. Nur 49 Euro."><span class="intro-bumper-in"><small>Kein Abo.</small><b>Nur 49.–</b></span></div>' : ''}</div>
         <p class="intro-unter">Die E-Rechnungs-App für alle, die lieber arbeiten als Papierkram machen.</p>
-        <ul class="intro-punkte">${INTRO_PUNKTE.map(([ic, t, bald], i) => `<li style="--i:${i}"><span class="intro-ic">${ic}</span><span>${t}${bald ? ' <em class="intro-bald">bald</em>' : ''}</span></li>`).join('')}</ul>
+        <ul class="intro-punkte">${INTRO_PUNKTE.filter(([ic]) => KAUF_AKTIV || ic !== '💶').map(([ic, t, bald], i) => `<li style="--i:${i}"><span class="intro-ic">${ic}</span><span>${t}${bald ? ' <em class="intro-bald">bald</em>' : ''}</span></li>`).join('')}</ul>
       </div>
       <div class="intro-bild" aria-hidden="true">
         <div class="intro-blatt">
@@ -574,8 +605,11 @@ function zeigeIntro(weiter) {
       </div>
     </div>
     <div class="intro-fuss">
-      <button type="button" class="intro-los" data-intro="los">Jetzt kostenlos testen →</button>
-      <span class="intro-klein">Ohne Anmeldung · ohne Zahlungsdaten</span>
+      <div class="intro-wahl">
+        <button type="button" class="intro-los intro-testen" data-intro="testen">Testen</button>
+        <button type="button" class="intro-los" data-intro="starten">Starten →</button>
+      </div>
+      <span class="intro-klein"><b>Testen:</b> mit Beispielen ausprobieren · <b>Starten:</b> gleich mit deinen echten Daten einrichten</span>
     </div>`;
   document.body.append(box);
   // Rechnung baut sich auf: Zeilen → Summe zählt hoch → Stempel → bezahlt – dann von vorn
@@ -610,13 +644,12 @@ function zeigeIntro(weiter) {
   let scheinwerfer = 0;
   if (!ruhig) spaeter(800 + punkte.length * 90 + 500, () => { wandern(); scheinwerfer = setInterval(wandern, 1400); });
   if (ruhig) { $$('.intro-zeile', box).forEach((z) => z.classList.add('da')); blatt.classList.add('summe', 'stempel', 'bezahlt'); summe.textContent = geld(brutto); } else lauf();
-  const knopf = $('[data-intro="los"]', box);
-  knopf.focus({ preventScroll: true });
-  knopf.onclick = () => {
+  $('[data-intro="starten"]', box).focus({ preventScroll: true });
+  $$('[data-intro]', box).forEach((knopf) => knopf.onclick = () => {
     uhren.forEach(clearTimeout); uhren = []; cancelAnimationFrame(rahmen); clearInterval(scheinwerfer);
     box.classList.add('weg');
-    setTimeout(() => { box.remove(); document.body.classList.remove('intro-aktiv', 'willkommen'); weiter?.(); }, ruhig ? 0 : 380);
-  };
+    setTimeout(() => { box.remove(); document.body.classList.remove('intro-aktiv', 'willkommen'); weiter?.(knopf.dataset.intro); }, ruhig ? 0 : 380);
+  });
 }
 
 async function starteRundgang(schritt = 0) {
@@ -1737,7 +1770,9 @@ async function route() {
   }
   if (!state.rundgangGeprueft) {
     state.rundgangGeprueft = true;
-    if (ersterStart && (await db.hole('meta', 'rundgang')) !== 'gesehen') setTimeout(() => (istTest() ? zeigeIntro(() => starteRundgang(0)) : starteRundgang(0)), 0);
+    const direkt = sessionStorage.getItem('bexeta-direkt-starten'); sessionStorage.removeItem('bexeta-direkt-starten');
+    if (direkt && istTest()) setTimeout(richtigStarten, 0);
+    else if (ersterStart && (await db.hole('meta', 'rundgang')) !== 'gesehen') setTimeout(() => (istTest() ? zeigeIntro((wahl) => (wahl === 'starten' ? richtigStarten() : starteRundgang(0))) : starteRundgang(0)), 0);
     else if (istTest() && new URLSearchParams(location.search).has('intro')) setTimeout(() => zeigeIntro(), 0);   // zum Ansehen: ?intro
     else { const es = await db.hole('meta', 'einrichtungSchritt'); if (es != null && (await db.hole('meta', 'onboarding')) === 'aktiv') setTimeout(() => starteEinrichtung(es), 0); }
   }
@@ -2589,8 +2624,8 @@ function testHinweisHtml(anzahl) {
   if (!istTest()) return '';
   const rest = Math.max(0, TEST_LIMIT - anzahl);
   return `<div class="karte test-hinweis"><div><strong>Testversion</strong> · ${rest ? `noch <strong>${rest} von ${TEST_LIMIT}</strong> E-Rechnungen frei` : 'alle Test-Rechnungen verbraucht'} · PDFs mit Wasserzeichen
-      <br><span class="hinweis">Gefällt dir Bexeta? Nach dem Kauf bleiben alle Kunden, Positionen und Vorlagen erhalten – nichts neu eintippen.</span></div>
-    <div class="aktionen"><button type="button" class="primaer klein" data-kaufen>Bexeta kaufen – ${preisText()}</button><button type="button" class="klein" data-lizenz>Lizenz eingeben</button></div></div>`;
+      <br><span class="hinweis">${KAUF_AKTIV ? 'Gefällt dir Bexeta? Nach dem Kauf bleiben alle Kunden, Positionen und Vorlagen erhalten – nichts neu eintippen.' : 'Bereit für echte Rechnungen? „Richtig starten“ löscht die Testdaten und richtet Bexeta mit deinen Daten ein.'}</span></div>
+    <div class="aktionen">${KAUF_AKTIV ? `<button type="button" class="primaer klein" data-kaufen>Bexeta kaufen – ${preisText()}</button><button type="button" class="klein" data-lizenz>Lizenz eingeben</button>` : richtigStartenKnopf()}</div></div>`;
 }
 // ---------- Kauf (PayPal) ----------
 const AGB_URL = 'https://bexeta.de/agb';
@@ -2828,7 +2863,7 @@ function testLimitErreicht() {
   view.innerHTML = `<div class="karte test-ende"><h1 style="margin-top:0">Deine 10 Test-Rechnungen sind verbraucht 🎉</h1>
     <p>Du hast Bexeta ausführlich ausprobiert. Mit dem Kauf schreibst du unbegrenzt E-Rechnungen ohne Wasserzeichen – mit echter, fortlaufender Nummer.</p>
     <p><strong>Alles bleibt erhalten:</strong> Kunden, Positionen, Vorlagen, Design und Profil werden nach dem Kauf übernommen.</p>
-    <div class="aktionen"><button type="button" class="primaer" data-kaufen>Bexeta kaufen – einmalig ${preisText()}</button><button type="button" data-lizenz>Lizenz eingeben</button><a class="btn" href="#rechnungen">Zurück</a></div></div>`;
+    <div class="aktionen">${KAUF_AKTIV ? `<button type="button" class="primaer" data-kaufen>Bexeta kaufen – einmalig ${preisText()}</button><button type="button" data-lizenz>Lizenz eingeben</button>` : richtigStartenKnopf('primaer')}<a class="btn" href="#rechnungen">Zurück</a></div></div>`;
   $$('[data-lizenz]', view).forEach((b) => b.onclick = lizenzDialog);
 }
 
@@ -4346,9 +4381,11 @@ async function zeigeProfil() {
       <div class="aktionen" style="justify-content:flex-end"><button class="primaer" type="submit">Speichern</button></div>
     </form>
 
-    <h2>Lizenz</h2>
+    <h2>${KAUF_AKTIV ? 'Lizenz' : 'Version'}</h2>
     <div class="karte">${istTest()
-      ? `<p style="margin-top:0"><strong>Testversion</strong> – ${TEST_LIMIT} E-Rechnungen mit Wasserzeichen.</p><div class="aktionen"><button type="button" class="primaer" data-kaufen>Bexeta kaufen – ${preisText()}</button><button type="button" data-lizenz>Lizenz eingeben</button><button type="button" class="link-btn" data-konto="anmelden">Ich habe schon ein Konto</button></div>`
+      ? (KAUF_AKTIV ? `<p style="margin-top:0"><strong>Testversion</strong> – ${TEST_LIMIT} E-Rechnungen mit Wasserzeichen.</p><div class="aktionen"><button type="button" class="primaer" data-kaufen>Bexeta kaufen – ${preisText()}</button><button type="button" data-lizenz>Lizenz eingeben</button><button type="button" class="link-btn" data-konto="anmelden">Ich habe schon ein Konto</button></div>`
+        : `<p style="margin-top:0"><strong>Testversion</strong> – ${TEST_LIMIT} E-Rechnungen mit Wasserzeichen, zum Ausprobieren.</p><p class="hinweis">„Richtig starten“ löscht die Testdaten auf diesem Gerät und richtet Bexeta mit deinen echten Daten ein.</p><div class="aktionen">${richtigStartenKnopf('primaer')}</div>`)
+      : state.lizenz?.quelle === 'start' ? `<p style="margin-top:0"><strong>✓ Bexeta läuft</strong> · gestartet am ${datumDe(state.lizenz.seit.slice(0, 10))}</p><p class="hinweis">Von vorn beginnen: unten unter „Entwickler“ → „Alles zurücksetzen“.</p>`
       : `<p style="margin-top:0"><strong>✓ Vollversion</strong>${state.lizenz?.email ? ` · ${esc(state.lizenz.email)}` : ''}</p>
         ${cloud.angemeldet()
           ? `<p class="hinweis">Deine Daten werden <strong>Ende-zu-Ende verschlüsselt</strong> gesichert und zwischen deinen Geräten abgeglichen. <span id="sync-zuletzt"></span></p>
@@ -4467,12 +4504,7 @@ async function zeigeProfil() {
       herunterladen(new Blob([JSON.stringify(await db.exportiereAlles())], { type: 'application/json' }), `rechnungs-app-sicherung-${heute()}.json`);
     }
     if (!window.confirm('Wirklich ALLE Daten auf diesem Gerät löschen?')) return toast('Abgebrochen – nichts gelöscht.');
-    try {
-      await db.alleDatenLoeschen();
-      for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister();
-      for (const k of (await caches?.keys?.()) || []) await caches.delete(k);
-      location.replace(location.pathname); // ohne #… neu starten
-    } catch (err) { toast(err.message); }
+    try { await allesLoeschenUndNeu(); } catch (err) { toast(err.message); }
   };
   $('#import-zusatz').onchange = async (e) => {
     const datei = e.target.files[0]; if (!datei) return;

@@ -1034,6 +1034,10 @@ body.demo:not(.willkommen) #jetzt-kaufen { display: block; }
 .intro-los::after { content: ''; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.45) 50%, transparent 70%); transform: translateX(-120%); animation: intro-glanz 3.2s 2.2s ease-in-out infinite; }
 @keyframes intro-glanz { 40%, 100% { transform: translateX(120%); } }
 .intro-klein { font-size: .82rem; color: #9ccfc8; }
+.intro-wahl { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+.intro-los.intro-testen { background: transparent; color: #dff3f1; box-shadow: inset 0 0 0 2px #2ec4b6; }
+.intro-los.intro-testen::after { display: none; }
+.intro-los.intro-testen:hover { background: rgba(46,196,182,.15); }
 
 @media (max-width: 860px) {
   .intro-buehne { grid-template-columns: 1fr; gap: 26px; align-content: start; }

@@ -1,6 +1,6 @@
 // Service Worker: hält die App offline verfügbar (App-Shell-Cache).
 // Bei jeder Änderung an App-Dateien VERSION erhöhen, damit Nutzer das Update bekommen.
-const VERSION = 'rechnungs-app-v78';
+const VERSION = 'rechnungs-app-v79';
 const DATEIEN = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/steuer.js', 'js/zugferd.js', 'js/pdf.js', 'js/icc.js', 'js/designs.js', 'js/zip.js', 'js/qr.js', 'js/krypto.js', 'js/cloud.js', 'js/start.js',
