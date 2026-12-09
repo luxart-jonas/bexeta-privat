@@ -6,6 +6,7 @@ import { erzeugeZugferdPdf, erzeugeAngebotPdf, erzeugeMahnungPdf } from './pdf.j
 import { zipErstellen } from './zip.js';
 import { xrechnungXml, xrechnungFehlt, istLeitwegId } from './zugferd.js';
 import { DESIGNS, designVon, STANDARD_DESIGN } from './designs.js';
+import { liesRechnungen } from './rechnung-lesen.js';
 
 // ---------- Hilfsfunktionen ----------
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -879,6 +880,86 @@ const mengenPositionen = (ids) => (ids.positionen || []).map((id) => leistung(id
   .map((l) => ({ l, menge: num(ids.mengen?.[l.id] ?? 0) })).filter((x) => x.menge > 0)
   .map(({ l, menge }) => ({ beschreibung: l.name, menge, einheit: l.einheit, einzelpreis: l.einzelpreis, mwstSatz: l.mwstSatz ?? 19, kategorie: kategorieVon(l) }));
 
+// ---------- Alte Rechnungen hochladen (Schritt „Deine Firmendaten“) ----------
+const rechnungImportHtml = () => `<div class="ein-import">
+    <label class="btn ein-import-knopf">📄 Alte Rechnung hochladen<input type="file" id="ein-import" accept="application/pdf,.pdf,.xml,application/xml,text/xml" multiple hidden></label>
+    <span class="hinweis">Eine oder mehrere auf einmal (PDF oder E-Rechnung). Bexeta liest daraus deine Firmendaten, Bankverbindung, Kunden und Positionen – direkt auf deinem Gerät, nichts wird hochgeladen.</span>
+    <div id="ein-import-ergebnis" aria-live="polite"></div></div>`;
+
+function rechnungImportVerdrahten(box, ids, IDS, neuZeichnen) {
+  const ziel = $('#ein-import-ergebnis', box);
+  $('#ein-import', box).onchange = async (ev) => {
+    const dateien = [...ev.target.files]; ev.target.value = '';
+    if (!dateien.length) return;
+    ziel.innerHTML = '<p class="hinweis">Lese Rechnungen …</p>';
+    let r;
+    try { r = await liesRechnungen(dateien, (i, n, name) => { ziel.innerHTML = `<p class="hinweis">Lese ${n > 1 ? `${i} von ${n}: ` : ''}${esc(name)} …</p>`; }); }
+    catch (err) { console.error(err); ziel.innerHTML = '<p class="fehler-text">Die Rechnungen konnten nicht gelesen werden.</p>'; return; }
+    const f = r.firma;
+    const FELDER = [['name', 'Name / Firma'], ['adresse', 'Anschrift'], ['email', 'E-Mail'], ['telefon', 'Telefon'], ['steuernummer', 'Steuernummer'], ['ustId', 'USt-IdNr.'], ['iban', 'IBAN'], ['bic', 'BIC'], ['bank', 'Bank']];
+    const wert = (k) => (k === 'adresse' ? [f.strasse, [f.plz, f.ort].filter(Boolean).join(' ')].filter(Boolean).join(', ') : f[k]);
+    const firmaZeilen = FELDER.filter(([k]) => wert(k));
+    const vorhandeneKunden = new Set(state.kunden.map((k) => k.name.trim().toLowerCase()));
+    const vorhandenePos = new Set(state.leistungen.map((l) => l.name.trim().toLowerCase()));
+    const kunden = r.kunden.filter((k) => !vorhandeneKunden.has(k.name.trim().toLowerCase()));
+    const positionen = r.positionen.filter((x) => !vorhandenePos.has(x.name.trim().toLowerCase()));
+    const fehler = r.dateien.filter((d) => !d.ok);
+    const gelesen = r.dateien.filter((d) => d.ok);
+    if (!gelesen.length) { ziel.innerHTML = `<p class="fehler-text">${fehler.map((d) => `${esc(d.name)}: ${esc(d.fehler)}`).join('<br>')}</p>`; return; }
+    const nichts = !firmaZeilen.length && !kunden.length && !positionen.length;
+    const box2 = (titel, zeilen) => (zeilen.length ? `<fieldset class="ein-import-gruppe"><legend>${titel}</legend>${zeilen.join('')}</fieldset>` : '');
+    ziel.innerHTML = `<div class="ein-import-ergebnis">
+      <p><strong>${gelesen.length === 1 ? '1 Rechnung' : `${gelesen.length} Rechnungen`} gelesen</strong>${gelesen.some((d) => d.quelle === 'xml') ? ' <span class="badge">E-Rechnung – exakte Daten</span>' : ''}${nichts ? '' : ' – das haben wir gefunden. Haken weg bei allem, was nicht stimmt:'}</p>
+      ${nichts ? '<p class="hinweis">Leider konnten wir keine Daten erkennen. Bitte trag sie unten von Hand ein.</p>' : ''}
+      ${box2('Deine Firma', [...firmaZeilen.map(([k, label]) => `<label class="check"><input type="checkbox" data-imp-firma="${k}" checked> <span><span class="hinweis">${label}:</span> ${esc(wert(k))}</span></label>`),
+        ...(f.kleinunternehmer ? ['<label class="check"><input type="checkbox" data-imp-firma="kleinunternehmer" checked> <span>Kleinunternehmer (§ 19 UStG)</span></label>'] : [])])}
+      ${box2(`Kunden (${kunden.length})`, kunden.map((k, i) => `<label class="check"><input type="checkbox" data-imp-kunde="${i}" checked> <span><strong>${esc(k.name)}</strong> <span class="hinweis">${esc([k.strasse, [k.plz, k.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '))}</span></span></label>`))}
+      ${box2(`Positionen (${positionen.length})`, positionen.map((x, i) => `<label class="check"><input type="checkbox" data-imp-pos="${i}" checked> <span><strong>${esc(x.name)}</strong> <span class="hinweis">${geld(Math.round(x.preis * 100))} / ${esc(x.einheit)}</span></span></label>`))}
+      ${fehler.length ? `<p class="hinweis">Nicht lesbar: ${fehler.map((d) => `${esc(d.name)} (${esc(d.fehler)})`).join(', ')}</p>` : ''}
+      ${nichts ? '' : '<div class="aktionen"><button type="button" class="primaer" data-imp="ok">Übernehmen</button><button type="button" data-imp="weg">Verwerfen</button></div>'}
+    </div>`;
+    const weg = $('[data-imp="weg"]', ziel); if (weg) weg.onclick = () => { ziel.innerHTML = ''; };
+    const ok = $('[data-imp="ok"]', ziel); if (!ok) return;
+    ok.onclick = async () => {
+      ok.disabled = true;
+      const an = (sel) => $$(sel, ziel).filter((c) => c.checked);
+      const profil = { ...state.profil };
+      for (const c of an('[data-imp-firma]')) {
+        const k = c.dataset.impFirma;
+        if (k === 'adresse') Object.assign(profil, { strasse: f.strasse, plz: f.plz, ort: f.ort });
+        else if (k === 'kleinunternehmer') profil.kleinunternehmer = true;
+        else if (k === 'ustId') profil.ustId = f.ustId.replace(/\s/g, '').toUpperCase();
+        else profil[k] = f[k];
+      }
+      await db.speichereProfil(profil);
+      const neu = await db.hole('meta', IDS) || {};
+      let nKunden = 0;
+      for (const c of an('[data-imp-kunde]')) {
+        const k = kunden[Number(c.dataset.impKunde)];
+        const gespeichert = await db.speichere('kunden', { angelegtAm: new Date().toISOString(), kundennummer: `K-${String(state.kunden.length + 1 + nKunden).padStart(4, '0')}`,
+          name: k.name, strasse: k.strasse || '', plz: k.plz || '', ort: k.ort || '', email: k.email || '', land: k.land || 'DE', ...(k.ustId ? { ustId: k.ustId } : {}) });
+        if (!neu.kunde && !ids.kunde) neu.kunde = gespeichert.id;
+        nKunden++;
+      }
+      const posIds = [];
+      const einheiten = [...state.einheiten];
+      for (const c of an('[data-imp-pos]')) {
+        const x = positionen[Number(c.dataset.impPos)];
+        if (!einheiten.includes(x.einheit)) einheiten.push(x.einheit);
+        const l = await db.speichere('leistungen', { angelegtAm: new Date().toISOString(), name: x.name, einheit: x.einheit, einzelpreis: x.preis,
+          mwstSatz: x.mwstSatz ?? (profil.kleinunternehmer ? 0 : 19), kategorie: kategorieVon({ name: x.name, einheit: x.einheit }) });
+        posIds.push(l.id);
+      }
+      if (einheiten.length !== state.einheiten.length) await db.speichereEinheiten(einheiten);
+      if (posIds.length) neu.positionen = [...new Set([...(neu.positionen || []), ...posIds])];
+      await db.speichere('meta', neu, IDS);
+      await ladeStammdaten();
+      toast(['Daten übernommen', nKunden && `${nKunden} ${nKunden === 1 ? 'Kunde' : 'Kunden'}`, posIds.length && `${posIds.length} ${posIds.length === 1 ? 'Position' : 'Positionen'}`].filter(Boolean).join(' · ') + '.');
+      neuZeichnen();
+    };
+  };
+}
+
 async function starteEinrichtung(schritt = 0) {
   let box = $('#rundgang');
   if (!box) { box = document.createElement('div'); box.id = 'rundgang'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); document.body.append(box); }
@@ -912,8 +993,8 @@ async function starteEinrichtung(schritt = 0) {
     const aktuell = designVon(p.design).id;
     const beispiele = Object.fromEntries(await Promise.all(DESIGNS.map(async (d) => [d.id, await beispielRechnung(d.id)])));
     inhalt = `<div class="design-galerie ein-designs">${DESIGNS.map((d) => `<button type="button" class="design-karte ${d.id === aktuell ? 'gewaehlt' : ''}" data-ein-design="${d.id}" aria-pressed="${d.id === aktuell}">
-      <div class="blatt-rahmen">${designBlattHtml(d, beispiele[d.id])}</div><div class="design-name"><strong>${esc(d.name)}</strong></div></button>`).join('')}</div>
-`;
+      <div class="blatt-rahmen">${designBlattHtml(d, beispiele[d.id])}</div><span class="ein-lupe-tipp" aria-hidden="true">🔍 ansehen</span><div class="design-name"><strong>${esc(d.name)}</strong>${d.id === aktuell ? ' <span class="badge">✓ gewählt</span>' : ''}<br><span class="hinweis">${esc(d.beschreibung)}</span></div></button>`).join('')}</div>
+      <p class="hinweis">Tippe ein Design an, um es groß anzusehen.</p>`;
   } else if (s.id === 'logo') {
     const eigen = p.logo && p.logo !== await bexetaLogo();
     inhalt = `<div class="ein-logo">
@@ -927,7 +1008,7 @@ async function starteEinrichtung(schritt = 0) {
   } else if (s.id === 'taetigkeit') {
     inhalt = taetigkeitKartenHtml(p.taetigkeiten || []);
   } else if (s.id === 'adresse') {
-    inhalt = `${mfeld('name', 'Name / Firma', p.name, B.firma, 'autocomplete="organization"')}
+    inhalt = `${rechnungImportHtml()}${mfeld('name', 'Name / Firma', p.name, B.firma, 'autocomplete="organization"')}
       ${mfeld('strasse', 'Straße und Hausnummer', p.strasse, MUSTER.strasse, 'autocomplete="street-address"')}
       <div class="reihe">${mfeld('plz', 'PLZ', p.plz, MUSTER.plz, 'inputmode="numeric" autocomplete="postal-code"')}${mfeld('ort', 'Ort', p.ort, MUSTER.ort, 'autocomplete="address-level2"')}</div>
       <div class="reihe">${mfeld('email', 'E-Mail <span class="hinweis">(optional)</span>', p.email, MUSTER.email, 'type="email" autocomplete="email"')}${mfeld('telefon', 'Telefon <span class="hinweis">(optional)</span>', p.telefon, MUSTER.telefon, 'type="tel" autocomplete="tel"')}</div>`;
@@ -1164,12 +1245,14 @@ async function starteEinrichtung(schritt = 0) {
   if (s.id === 'design') {
     skaliereBlaetter(box);
     window.onresize = () => skaliereBlaetter(box);
-    $$('[data-ein-design]', box).forEach((b) => b.onclick = async () => {
-      $$('[data-ein-design]', box).forEach((x) => { x.classList.toggle('gewaehlt', x === b); x.setAttribute('aria-pressed', x === b); });
-      await db.speichereProfil({ ...state.profil, design: b.dataset.einDesign });
+    // Antippen = groß ansehen (wie unter „Design“); dort „Dieses Design nehmen“
+    const beispieleEin = Object.fromEntries(await Promise.all(DESIGNS.map(async (d) => [d.id, await beispielRechnung(d.id)])));
+    $$('[data-ein-design]', box).forEach((b) => b.onclick = () => designLupe(b.dataset.einDesign, beispieleEin, async (id) => {
+      await db.speichereProfil({ ...state.profil, design: id });
       await ladeStammdaten();
-      toast(ton(`${designVon(b.dataset.einDesign).name} – gute Wahl! ✨`, `Design „${designVon(b.dataset.einDesign).name}“ ausgewählt.`));
-    });
+      toast(ton(`${designVon(id).name} – gute Wahl! ✨`, `Design „${designVon(id).name}“ ausgewählt.`));
+      starteEinrichtung(schritt);
+    }));
   }
   if (s.id === 'logo') {
     $('#ein-logo-datei', box).onchange = async (e) => {
@@ -1183,6 +1266,7 @@ async function starteEinrichtung(schritt = 0) {
     };
     $('#ein-logo-weg', box).onclick = async () => { await speichern({ logo: null }); starteEinrichtung(schritt); };
   }
+  if (s.id === 'adresse') rechnungImportVerdrahten(box, ids, IDS, () => starteEinrichtung(schritt));
   if (s.id === 'taetigkeit') {
     const pruefen = () => { weiterKnopf.disabled = !$$('[data-t]:checked', box).length; };
     $$('[data-t]', box).forEach((c) => c.onchange = pruefen); pruefen();
@@ -4048,8 +4132,9 @@ async function zeigeDesign() {
   $('#logo-weg').onclick = async () => { await db.speichereProfil({ ...state.profil, logo: null }); toast('Logo entfernt.'); route(); };
 }
 
-/** Großansicht eines Designs mit Blättern und „Als Standard wählen“. */
-function designLupe(id, beispiele) {
+/** Großansicht eines Designs mit Blättern und „Als Standard wählen“.
+ *  wahl(id): eigene Aktion statt „Als Standard wählen“ (Einrichtung: „Dieses Design nehmen“). */
+function designLupe(id, beispiele, wahl = null) {
   let i = DESIGNS.findIndex((d) => d.id === id);
   let lupe = $('#lupe');
   if (!lupe) { lupe = Object.assign(document.createElement('dialog'), { id: 'lupe' }); document.body.append(lupe); }
@@ -4062,7 +4147,7 @@ function designLupe(id, beispiele) {
         <button type="button" class="icon-btn" data-l="zu" aria-label="Schließen">✕</button></div>
       <div class="lupe-blatt"><div class="blatt-rahmen">${designBlattHtml(d, beispiele[d.id])}</div></div>
       <div class="lupe-knoepfe">
-        ${istStandard ? '<span class="badge gross-badge">✓ Das ist dein Standard</span>' : '<button type="button" class="primaer gross" data-l="standard">Als Standard wählen</button>'}
+        ${istStandard ? `<span class="badge gross-badge">${wahl ? '✓ Ausgewählt' : '✓ Das ist dein Standard'}</span>${wahl ? '<button type="button" class="primaer gross" data-l="zu">Weiter</button>' : ''}` : `<button type="button" class="primaer gross" data-l="standard">${wahl ? 'Dieses Design nehmen' : 'Als Standard wählen'}</button>`}
         <button type="button" data-l="pdf">Beispiel als PDF</button></div>`;
     skaliereBlaetter(lupe);
     $$('[data-l]', lupe).forEach((b) => b.onclick = async () => {
@@ -4070,6 +4155,7 @@ function designLupe(id, beispiele) {
       if (a === 'zu') return lupe.close();
       if (a === 'zurueck') { i = (i + DESIGNS.length - 1) % DESIGNS.length; return zeichne(); }
       if (a === 'weiter') { i = (i + 1) % DESIGNS.length; return zeichne(); }
+      if (a === 'standard' && wahl) { lupe.close(); return wahl(d.id); }
       if (a === 'standard') {
         await db.speichereProfil({ ...state.profil, design: d.id });
         await ladeStammdaten();

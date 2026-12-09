@@ -738,6 +738,9 @@ button.gross:disabled { opacity: .45; }
 .ein-form .rg-knoepfe { margin-top: 18px; }
 .ein-designs { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; margin: 0 0 10px; }
 .ein-designs .design-name { font-size: .85rem; text-align: center; }
+.ein-designs .design-karte { position: relative; }
+.ein-designs .design-name .hinweis { font-size: .75rem; }
+.ein-lupe-tipp { position: absolute; top: 12px; right: 12px; background: rgba(255,255,255,.92); border: 1px solid var(--linie); border-radius: 999px; padding: 2px 8px; font-size: .72rem; color: var(--text); pointer-events: none; }
 .ein-muster { display: flex; justify-content: center; margin: 4px 0 6px; }
 .muster-btn { border: 2px dashed var(--tanne); background: #ecf7f5; color: var(--tanne); font-weight: 600; border-radius: 99px; padding: 10px 18px; }
 .ein-nummern { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 16px; }
@@ -1140,3 +1143,13 @@ input:focus, select:focus, textarea:focus, button:focus-visible, .btn:focus-visi
 .badge { border-radius: 99px; }
 dialog { border-radius: 18px; }
 dialog .fuss { background: #fff; }
+
+/* Einrichtung: alte Rechnungen hochladen und auslesen */
+.ein-import { border: 2px dashed var(--linie); border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; display: flex; flex-direction: column; gap: 6px; background: #fafafa; }
+.ein-import-knopf { align-self: flex-start; margin: 0; font-weight: 600; }
+.ein-import-ergebnis { background: #fff; border: 1px solid var(--linie); border-radius: 10px; padding: 10px 12px; margin-top: 6px; }
+.ein-import-ergebnis > p { margin: 0 0 8px; }
+.ein-import-gruppe { border: 0; padding: 0; margin: 0 0 10px; }
+.ein-import-gruppe legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+.ein-import-gruppe .check { margin: 2px 0; align-items: flex-start; }
+.ein-import-gruppe .check > span { overflow-wrap: anywhere; }
