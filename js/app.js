@@ -1006,6 +1006,9 @@ function rechnungImportVerdrahten(box, ids, IDS, neuZeichnen) {
       if (einheiten.length !== state.einheiten.length) await db.speichereEinheiten(einheiten);
       if (posIds.length) neu.positionen = [...new Set([...(neu.positionen || []), ...posIds])];
       if (posIds.length) neu.importPositionen = [...new Set([...(neu.importPositionen || []), ...posIds])];
+      // Für die folgenden Schritte: dort steht dann „erkannt – stimmt das so?“ statt „bitte eintragen“
+      neu.importFirma = [...new Set([...(neu.importFirma || []), ...an('[data-imp-firma]').map((c) => c.dataset.impFirma)])];
+      if (nrUebernommen) neu.importNummer = { letzte: nrWert.value.trim(), naechste: nrUebernommen };
       await db.speichere('meta', neu, IDS);
       await ladeStammdaten();
       toast(['Daten übernommen', nKunden && `${nKunden} ${nKunden === 1 ? 'Kunde' : 'Kunden'}`, posIds.length && `${posIds.length} ${posIds.length === 1 ? 'Position' : 'Positionen'}`,
@@ -1039,6 +1042,9 @@ async function starteEinrichtung(schritt = 0) {
   let inhalt = '';
   let fallback = false;        // fehlt etwas, geht es ohne Einrichtung in der App weiter
   let titelFest = '', textFest = '';   // z. B. nach dem Import alter Rechnungen: „Möchtest du noch weitere …?“
+  let pruefFelder = [];                // aus alten Rechnungen erkannte Felder: grün markiert, Knopf „✓ Stimmt – weiter“
+  const erkannt = einrichtungKontext ? [] : ids.importFirma || [];
+  const STIMMT = ton('Stimmt alles so – oder möchtest du noch was ändern?', 'Stimmt alles so – oder möchtest du noch etwas ändern?');
   let kasse = null;            // Entwurf der ersten Rechnung (Kassensturz) – wird direkt auf dem Blatt bearbeitet
   let uebung = null;           // Zahltag (von Hand): Übungs-Rechnung direkt auf dem Blatt
   let kalender = null;         // Kalender-Schritt: { vorlagen, aktiv, tage: Map(datum → Set(vorlageId)) }
@@ -1064,18 +1070,40 @@ async function starteEinrichtung(schritt = 0) {
   } else if (s.id === 'taetigkeit') {
     inhalt = taetigkeitKartenHtml(p.taetigkeiten || []);
   } else if (s.id === 'adresse') {
-    inhalt = `${rechnungImportHtml()}${mfeld('name', 'Name / Firma', p.name, B.firma, 'autocomplete="organization"')}
+    pruefFelder = ['name', 'strasse', 'plz', 'ort', 'email', 'telefon'].filter((n) => erkannt.includes(['strasse', 'plz', 'ort'].includes(n) ? 'adresse' : n) && p[n]);
+    if (pruefFelder.length) {
+      titelFest = ton('Stimmt das so? 🔍', 'Deine Firmendaten prüfen');
+      textFest = `Ich habe deine ${erkannt.includes('adresse') ? 'Adresse' : 'Firmendaten'} von deinen alten Rechnungen erkannt und schon eingetragen – die grün markierten Felder. <strong>${STIMMT}</strong>`;
+    }
+    inhalt = `${pruefFelder.length ? `<details class="mehr ein-import-zu"><summary>📄 Noch eine alte Rechnung hochladen</summary>${rechnungImportHtml()}</details>` : rechnungImportHtml()}${mfeld('name', 'Name / Firma', p.name, B.firma, 'autocomplete="organization"')}
       ${mfeld('strasse', 'Straße und Hausnummer', p.strasse, MUSTER.strasse, 'autocomplete="street-address"')}
       <div class="reihe">${mfeld('plz', 'PLZ', p.plz, MUSTER.plz, 'inputmode="numeric" autocomplete="postal-code"')}${mfeld('ort', 'Ort', p.ort, MUSTER.ort, 'autocomplete="address-level2"')}</div>
       <div class="reihe">${mfeld('email', 'E-Mail <span class="hinweis">(optional)</span>', p.email, MUSTER.email, 'type="email" autocomplete="email"')}${mfeld('telefon', 'Telefon <span class="hinweis">(optional)</span>', p.telefon, MUSTER.telefon, 'type="tel" autocomplete="tel"')}</div>`;
   } else if (s.id === 'steuer') {
+    pruefFelder = ['steuernummer', 'ustId'].filter((n) => erkannt.includes(n) && p[n]);
+    if (pruefFelder.length || erkannt.includes('kleinunternehmer')) {
+      const was = [pruefFelder.includes('steuernummer') && 'Steuernummer', pruefFelder.includes('ustId') && 'USt-IdNr.'].filter(Boolean).join(' und ');
+      titelFest = ton('Deine Steuerangaben – kurz checken ✔️', 'Deine Steuerangaben prüfen');
+      textFest = `${was ? `Deine ${was} habe ich auf deinen alten Rechnungen gefunden und schon eingetragen.` : ''}${erkannt.includes('kleinunternehmer') ? ' Laut deinen Rechnungen bist du Kleinunternehmer (§ 19 UStG) – das Häkchen ist gesetzt.' : ''} <strong>${STIMMT}</strong>`;
+      if (erkannt.includes('kleinunternehmer')) pruefFelder.push('kleinunternehmer');
+    }
     inhalt = `<div class="reihe">${mfeld('steuernummer', 'Steuernummer', p.steuernummer, MUSTER.steuernummer, 'autocomplete="off"')}${feld('ustId', 'USt-IdNr. <span class="hinweis">(falls vorhanden)</span>', p.ustId, 'placeholder="DE…" autocomplete="off"')}</div>
       <label class="check"><input type="checkbox" name="kleinunternehmer" ${p.kleinunternehmer ? 'checked' : ''}> Ich bin Kleinunternehmer (§ 19 UStG) – keine Umsatzsteuer auf meinen Rechnungen</label>
       <p class="hinweis">Nicht sicher? Dann lass das Häkchen weg – das ist der Normalfall.</p>`;
   } else if (s.id === 'bank') {
+    pruefFelder = erkannt.includes('iban') && p.iban ? ['iban'] : [];
+    if (pruefFelder.length) {
+      titelFest = ton('Deine Bankverbindung – passt das? 💸', 'Deine Bankverbindung prüfen');
+      textFest = `Deine IBAN habe ich von deinen alten Rechnungen übernommen${p.bank ? ` (${esc(p.bank)})` : ''}. Sie kommt samt QR-Code auf jede Rechnung. <strong>${STIMMT}</strong>`;
+    }
     inhalt = `${mfeld('iban', 'IBAN', p.iban, MUSTER.iban, 'autocomplete="off"')}
       <label class="check"><input type="checkbox" name="girocode" ${p.girocode !== false ? 'checked' : ''}> QR-Code zum Bezahlen auf die Rechnung drucken</label>`;
   } else if (s.id === 'nummern') {
+    if (ids.importNummer && !einrichtungKontext) {
+      titelFest = ton('Deine Rechnungsnummern – passt das? 🔢', 'Deine Rechnungsnummern prüfen');
+      textFest = `Deine letzte Rechnung hatte die Nummer <strong>${esc(ids.importNummer.letzte)}</strong> – deshalb geht es bei Bexeta mit <strong data-ein-vorschau="rechnung">${esc(ids.importNummer.naechste)}</strong> weiter, im selben Aufbau. <strong>${STIMMT}</strong>`;
+      pruefFelder = ['nummern'];
+    }
     const weiter = (nks.rechnung[db.zaehlerSchluessel(p, Number(heute().slice(0, 4)))] || 0) > 0;   // z. B. aus alter Rechnung fortgeführt
     inhalt = `<div class="ein-nummern"><div><span class="hinweis">Deine ${weiter ? 'nächste' : 'erste'} E-Rechnung</span><strong data-ein-vorschau="rechnung">…</strong></div>
         <div><span class="hinweis">Dein erstes Angebot</span><strong data-ein-vorschau="angebot">…</strong></div></div>
@@ -1086,7 +1114,8 @@ async function starteEinrichtung(schritt = 0) {
     const k = state.kunden.find((x) => x.id === (bestand.length ? ids.kundeNeu : ids.kunde)) || {};
     if (bestand.length) {
       titelFest = 'Deine Kunden';
-      textFest = `Aus deinen Rechnungen haben wir schon <strong>${bestand.length === 1 ? '1 Kunden' : `${bestand.length} Kunden`}</strong> übernommen: ${bestand.map((x) => `<span class="ein-chip an">${esc(x.name)}</span>`).join(' ')}<br>Möchtest du noch einen weiteren Kunden anlegen? Dann trag ihn unten ein – sonst einfach weiter.`;
+      textFest = `Von deinen alten Rechnungen habe ich schon <strong>${bestand.length === 1 ? '1 Kunden' : `${bestand.length} Kunden`}</strong> erkannt und angelegt: ${bestand.map((x) => `<span class="ein-chip an">✓ ${esc(x.name)}</span>`).join(' ')}<br>Fehlt noch jemand? Dann trag ihn unten ein – sonst einfach weiter. <span class="hinweis">(Ändern kannst du sie jederzeit unter Kunden.)</span>`;
+      pruefFelder = ['kunden'];
     }
     // Mit übernommenen Kunden: neutrale Beispiele, damit das Feld nicht wie ein schon vorhandener Kunde aussieht
     const mk = bestand.length ? { name: 'Name des weiteren Kunden', strasse: 'Straße und Hausnummer', plz: 'PLZ', ort: 'Ort', email: 'E-Mail-Adresse' } : B.kunde;
@@ -1101,7 +1130,8 @@ async function starteEinrichtung(schritt = 0) {
     const importiert = einrichtungKontext ? [] : vorhanden.filter((l) => (ids.importPositionen || []).includes(l.id));
     if (importiert.length) {
       titelFest = `Deine ${PN}`;
-      textFest = `Aus deinen Rechnungen haben wir schon <strong>${importiert.length === 1 ? '1 Position' : `${importiert.length} Positionen`}</strong> übernommen – sie stehen unten. Möchtest du noch weitere anlegen? Dann trag sie in die leeren Zeilen ein – sonst einfach weiter.`;
+      textFest = `Von deinen alten Rechnungen habe ich <strong>${importiert.length === 1 ? '1 Position' : `${importiert.length} Positionen`}</strong> mit Preis erkannt – sie stehen unten, grün markiert. <strong>${STIMMT}</strong> Weitere kannst du in die leeren Zeilen eintragen.`;
+      pruefFelder = importiert.map((_, i) => `p${i}-name`);
     }
     const zeilen = Array.from({ length: importiert.length ? vorhanden.length + 2 : Math.max(4, vorhanden.length) },
       (_, i) => ({ l: vorhanden[i], m: (importiert.length || (voll && einrichtungKontext) ? null : B.positionen[i]) || { name: '', einheit: 'Stk.', preis: '' } }));
@@ -1283,7 +1313,7 @@ async function starteEinrichtung(schritt = 0) {
   const mitMuster = s.id === 'tage' || voll ? false : !!$$('[data-muster]', Object.assign(document.createElement('div'), { innerHTML: inhalt })).length;
   const letzter = s.id === 'kasse';
   const abschluss = !letzter && schritt === SCHRITTE.length - 1 && (voll || !!einrichtungKontext);   // Vollversion endet nach der Vorlage
-  const weiterText = abschluss ? (einrichtungKontext ? 'Speichern' : 'Einrichtung abschließen') : fallback ? (nutztKalender() ? 'Zum Kalender →' : 'Zur E-Rechnung →')
+  const weiterText = pruefFelder.length && !abschluss ? ton('✓ Stimmt – weiter', '✓ Stimmt so – weiter') : abschluss ? (einrichtungKontext ? 'Speichern' : 'Einrichtung abschließen') : fallback ? (nutztKalender() ? 'Zum Kalender →' : 'Zur E-Rechnung →')
     : letzter ? ton('🚀 E-Rechnung erstellen', 'E-Rechnung erstellen') : s.id === 'logo' ? (p.logo ? 'Weiter →' : 'Ohne Logo weiter →') : s.id === 'schreiben' ? ton('⚡ Noch schneller – weiter →', 'Noch schneller? Vorlage und Kalender') : ['tage', 'abrechnen'].includes(s.id) ? 'Weiter →' : mitMuster ? 'Mit meinen Daten weiter →' : 'Weiter →';
   box.innerHTML = `
     <div class="rg-inhalt ein-inhalt">
@@ -1340,6 +1370,14 @@ async function starteEinrichtung(schritt = 0) {
     $('#ein-logo-weg', box).onclick = async () => { await speichern({ logo: null }); starteEinrichtung(schritt); };
   }
   if (s.id === 'adresse') rechnungImportVerdrahten(box, ids, IDS, () => starteEinrichtung(schritt));
+  for (const n of pruefFelder) {
+    const el = form.elements[n];
+    if (!el || el.type === 'checkbox') { if (el) el.closest('label')?.classList.add('erkannt-check'); continue; }
+    el.classList.add('erkannt');
+    const label = el.closest('.feld')?.querySelector('label');
+    if (label && !label.querySelector('.erkannt-marke')) label.insertAdjacentHTML('beforeend', ' <span class="erkannt-marke">✓ erkannt</span>');
+    el.addEventListener('input', () => el.classList.remove('erkannt'), { once: true });   // geändert = nicht mehr „erkannt“
+  }
   if (s.id === 'taetigkeit') {
     const pruefen = () => { weiterKnopf.disabled = !$$('[data-t]:checked', box).length; };
     $$('[data-t]', box).forEach((c) => c.onchange = pruefen); pruefen();
@@ -1470,7 +1508,7 @@ async function starteEinrichtung(schritt = 0) {
   let nrBerechnen = null;
   if (s.id === 'nummern') {
     nrBerechnen = { rechnung: nummernBlockLogik(form, 'rechnung', nks.rechnung), angebot: nummernBlockLogik(form, 'angebot', nks.angebot) };
-    const vorschau = () => ['rechnung', 'angebot'].forEach((typ) => { $(`[data-ein-vorschau="${typ}"]`, box).textContent = $(`[data-nr="${typ}-vorschau"]`, box).textContent; });
+    const vorschau = () => ['rechnung', 'angebot'].forEach((typ) => { $$(`[data-ein-vorschau="${typ}"]`, box).forEach((el) => { el.textContent = $(`[data-nr="${typ}-vorschau"]`, box).textContent; }); });
     form.addEventListener('input', vorschau); form.addEventListener('change', vorschau); vorschau();
   }
   // Muster übernehmen: leere Felder mit dem grauen Muster füllen (wird schwarz) – kurz zeigen, dann weiter

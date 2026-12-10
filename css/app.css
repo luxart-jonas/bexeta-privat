@@ -1179,3 +1179,9 @@ button.akzent { background: var(--akzent) !important; border-color: var(--akzent
 .vorlage-fuss { display: flex; align-items: center; gap: 12px; padding: 6px 18px 16px; flex-wrap: wrap; }
 .vorlage-offen { font-weight: 600; font-size: .88rem; }
 @media (max-width: 599px) { .vorlagen-kopf { flex-wrap: wrap; } }
+
+/* Einrichtung: aus alten Rechnungen erkannte Angaben – nur noch prüfen */
+input.erkannt, select.erkannt { border-color: #2e9e5b !important; background: #f1fbf4 !important; }
+.erkannt-marke { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #dff3e6; color: #1f7a44; font-size: .72rem; font-weight: 700; vertical-align: 1px; }
+label.erkannt-check { background: #f1fbf4; border-radius: 8px; padding: 6px 8px; outline: 1px solid #bfe5cc; }
+.ein-import-zu { margin-bottom: 12px; }
