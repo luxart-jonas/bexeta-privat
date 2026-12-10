@@ -3873,6 +3873,30 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     else { p.einzelpreis = String(x); delete p.bruttoPreis; }
   };
 
+  /** Zwei Geschäftsfelder direkt beim Schreiben anlegen/ändern (sonst im Profil). */
+  function geschaeftsfelderDialog() {
+    const p = state.profil;
+    const war = gewerbeAktiv();
+    oeffneDialog(`<h2>Zwei Geschäftsfelder</h2>
+      <p class="hinweis">Wie in der Buchhaltung: Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt. Oben auf dem Blatt wählst du dann, welches Geschäft die Rechnung stellt.</p>
+      ${feld('labelHaupt', 'Kurzname Hauptgeschäft', p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"')}
+      <p class="hinweis" style="margin-top:-6px">Kopfzeile: <strong>${esc(p.name || '')}</strong> (aus deinem Profil)</p>
+      ${feld('labelGewerbe', 'Kurzname zweites Geschäft *', p.labelGewerbe || '', 'placeholder="z. B. Gerätevermietung" autocomplete="off" required')}
+      ${feld('nameGewerbe', 'Name im Rechnungskopf (zweites Geschäft) *', p.nameGewerbe || '', `placeholder="z. B. Gerätevermietung · ${esc(p.name || 'Max Muster')}" autocomplete="off" required`)}
+      <div class="fuss"><button type="submit" value="abbrechen" formnovalidate>Abbrechen</button><button type="submit" class="primaer">Speichern</button></div>`, {
+      onSubmit: async (d) => {
+        const w = (k) => String(d[k] || '').trim();
+        if (!w('labelGewerbe') || !w('nameGewerbe')) { toast('Bitte Kurzname und Namen für das zweite Geschäft eintragen.'); return false; }
+        const neu = { ...(await db.holeProfil()), labelHaupt: w('labelHaupt'), labelGewerbe: w('labelGewerbe'), nameGewerbe: w('nameGewerbe') };
+        await db.speichereProfil(neu);
+        state.profil = neu;
+        if (!war) { f.geschaeft = 'gewerbe'; f.manuell.geschaeft = true; }
+        toast(war ? 'Geschäftsfelder gespeichert ✓' : `Angelegt ✓ Oben auf der Rechnung wählst du jetzt zwischen ${geschaeftLabel(null)} und ${geschaeftLabel('gewerbe')}.`);
+        renderVorschau();
+      },
+    });
+  }
+
   /** Neue Position (leer oder aus einer gespeicherten) anhängen und ihre Sprechblase öffnen. */
   function neuePositionAufBlatt(l) {
     const p = leerePosition();
@@ -3893,13 +3917,21 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     const blatt = $('#blatt');
     blatt.innerHTML = `${rechnungsblattHtml(blattR)}
       <button type="button" class="blatt-notiz ${f.notiz ? 'hat' : ''}" data-zone="notiz">${f.notiz ? `✏️ ${esc(f.notiz)}` : '＋ Notiz oder Schlusstext (optional)'}</button>`;
-    // Geschäftsfeld wie in der Buchhaltung: Auswahl direkt über dem Absender
-    if (gewerbeAktiv() && !alsAngebot) {
-      $('.blatt-kopf > div', blatt)?.insertAdjacentHTML('afterbegin', `<select class="blatt-geschaeft" aria-label="Welches Geschäft stellt die Rechnung?" title="Welches Geschäft stellt die Rechnung?">
-        <option value="">${esc(geschaeftLabel(null))}</option><option value="gewerbe" ${f.geschaeft === 'gewerbe' ? 'selected' : ''}>${esc(geschaeftLabel('gewerbe'))}</option></select>`);
-      const gs = $('.blatt-geschaeft', blatt);
-      gs.onclick = (e) => e.stopPropagation();
-      gs.onchange = () => { f.geschaeft = gs.value || null; f.manuell.geschaeft = true; renderVorschau(); };
+    // Geschäftsfeld wie in der Buchhaltung: Auswahl direkt über dem Absender – noch keins angelegt? Dann gleich hier anlegen
+    if (!alsAngebot) {
+      const kopfLinks = $('.blatt-kopf > div', blatt);
+      if (gewerbeAktiv()) {
+        kopfLinks?.insertAdjacentHTML('afterbegin', `<select class="blatt-geschaeft" aria-label="Welches Geschäft stellt die Rechnung?" title="Welches Geschäft stellt die Rechnung?">
+          <option value="">${esc(geschaeftLabel(null))}</option><option value="gewerbe" ${f.geschaeft === 'gewerbe' ? 'selected' : ''}>${esc(geschaeftLabel('gewerbe'))}</option>
+          <option value="__bearbeiten__">✏️ Geschäftsfelder bearbeiten …</option></select>`);
+        const gs = $('.blatt-geschaeft', blatt);
+        gs.onclick = (e) => e.stopPropagation();
+        gs.onchange = () => { if (gs.value === '__bearbeiten__') { gs.value = f.geschaeft || ''; return geschaeftsfelderDialog(); } f.geschaeft = gs.value || null; f.manuell.geschaeft = true; renderVorschau(); };
+      } else {
+        kopfLinks?.insertAdjacentHTML('afterbegin', '<button type="button" class="blatt-geschaeft blatt-geschaeft-neu" title="Zweites Geschäftsfeld anlegen, z. B. Kameramann + Gerätevermietung">＋ Geschäftsfeld (z. B. Gerätevermietung)</button>');
+        const gb = $('.blatt-geschaeft-neu', blatt);
+        gb.onclick = (e) => { e.stopPropagation(); geschaeftsfelderDialog(); };
+      }
     }
     // „＋“ unter der letzten Position: neue Zeile direkt auf dem Blatt
     $('.tabelle tbody', blatt)?.insertAdjacentHTML('beforeend', '<tr class="pos-plus"><td colspan="6"><button type="button" class="pos-plus-knopf" data-pos-plus>＋ Position hinzufügen</button></td></tr>');

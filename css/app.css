@@ -1196,3 +1196,5 @@ label.erkannt-check { background: #f1fbf4; border-radius: 8px; padding: 6px 8px;
   border: 1.5px dashed var(--blatt-ak, var(--akzent)); border-radius: 8px; cursor: pointer; opacity: .75; }
 .pos-plus-knopf:hover, .pos-plus-knopf:focus-visible { opacity: 1; background: color-mix(in srgb, var(--blatt-ak, var(--akzent)) 8%, transparent); }
 @media print { .blatt-geschaeft, tr.pos-plus { display: none !important; } }
+.blatt-geschaeft-neu { font-weight: 500; opacity: .8; }
+.blatt-geschaeft-neu:hover, .blatt-geschaeft-neu:focus-visible { opacity: 1; }
