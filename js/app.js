@@ -906,8 +906,18 @@ function rechnungImportVerdrahten(box, ids, IDS, neuZeichnen) {
     const fehler = r.dateien.filter((d) => !d.ok);
     const gelesen = r.dateien.filter((d) => d.ok);
     if (!gelesen.length) { ziel.innerHTML = `<p class="fehler-text">${fehler.map((d) => `${esc(d.name)}: ${esc(d.fehler)}`).join('<br>')}</p>`; return; }
-    const nichts = !firmaZeilen.length && !kunden.length && !positionen.length;
+    // Rechnungsnummer: „Ist das deine letzte?“ – dann zählt die App von dort weiter (gleicher Aufbau).
+    // Gibt es schon echte E-Rechnungen in der App, ist der Haken aus: der Nummernkreis läuft dann bereits.
+    const ln = r.letzteNummer;
+    const schonRechnungen = ln && (await db.alle('rechnungen')).some((x) => !x.test);
+    const nichts = !firmaZeilen.length && !kunden.length && !positionen.length && !ln;
     const box2 = (titel, zeilen) => (zeilen.length ? `<fieldset class="ein-import-gruppe"><legend>${titel}</legend>${zeilen.join('')}</fieldset>` : '');
+    const nrHtml = ln ? `<fieldset class="ein-import-gruppe ein-import-nr"><legend>Rechnungsnummer</legend>
+        <p>Ist <strong>${esc(ln.nummer)}</strong> deine letzte Rechnungsnummer?${ln.alle.length > 1 ? ` <span class="hinweis">(gefunden: ${ln.alle.map(esc).join(', ')} – die neueste ist ausgewählt)</span>` : ''}</p>
+        <label class="ein-import-nr-feld"><span class="hinweis">Deine letzte Rechnungsnummer</span><input type="text" data-imp-nr-wert value="${esc(ln.nummer)}" autocomplete="off"></label>
+        <label class="check"><input type="checkbox" data-imp-nr ${schonRechnungen ? '' : 'checked'}> <span>Ja, von dort weiterzählen – deine nächste E-Rechnung bekommt <strong data-imp-nr-vorschau>…</strong></span></label>
+        ${schonRechnungen ? '<p class="hinweis">Du hast in Bexeta schon E-Rechnungen geschrieben – deshalb ist der Haken aus. Setz ihn nur, wenn die Nummern wirklich hier weitergehen sollen.</p>' : ''}
+      </fieldset>` : '';
     ziel.innerHTML = `<div class="ein-import-ergebnis">
       <p><strong>${gelesen.length === 1 ? '1 Rechnung' : `${gelesen.length} Rechnungen`} gelesen</strong>${gelesen.some((d) => d.quelle === 'xml') ? ' <span class="badge">E-Rechnung – exakte Daten</span>' : ''}${nichts ? '' : ' – das haben wir gefunden. Haken weg bei allem, was nicht stimmt:'}</p>
       ${nichts ? '<p class="hinweis">Leider konnten wir keine Daten erkennen. Bitte trag sie unten von Hand ein.</p>' : ''}
@@ -915,15 +925,35 @@ function rechnungImportVerdrahten(box, ids, IDS, neuZeichnen) {
         ...(f.kleinunternehmer ? ['<label class="check"><input type="checkbox" data-imp-firma="kleinunternehmer" checked> <span>Kleinunternehmer (§ 19 UStG)</span></label>'] : [])])}
       ${box2(`Kunden (${kunden.length})`, kunden.map((k, i) => `<label class="check"><input type="checkbox" data-imp-kunde="${i}" checked> <span><strong>${esc(k.name)}</strong> <span class="hinweis">${esc([k.strasse, [k.plz, k.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '))}</span></span></label>`))}
       ${box2(`Positionen (${positionen.length})`, positionen.map((x, i) => `<label class="check"><input type="checkbox" data-imp-pos="${i}" checked> <span><strong>${esc(x.name)}</strong> <span class="hinweis">${geld(Math.round(x.preis * 100))} / ${esc(x.einheit)}</span></span></label>`))}
+      ${nrHtml}
       ${fehler.length ? `<p class="hinweis">Nicht lesbar: ${fehler.map((d) => `${esc(d.name)} (${esc(d.fehler)})`).join(', ')}</p>` : ''}
       ${nichts ? '' : '<div class="aktionen"><button type="button" class="primaer" data-imp="ok">Übernehmen</button><button type="button" data-imp="weg">Verwerfen</button></div>'}
     </div>`;
     const weg = $('[data-imp="weg"]', ziel); if (weg) weg.onclick = () => { ziel.innerHTML = ''; };
+    // Rechnungsnummer: Vorschau der nächsten Nummer, live beim Ändern
+    const nrWert = $('[data-imp-nr-wert]', ziel); const nrHaken = $('[data-imp-nr]', ziel);
+    const jahr = Number(heute().slice(0, 4));
+    const nrBerechnen = () => ({ ...nummerFortfuehren(nrWert.value, jahr), fortgefuehrt: true });
+    if (nrWert) {
+      const vorschau = () => {
+        const e = nrBerechnen();
+        $('[data-imp-nr-vorschau]', ziel).textContent = e.fehler ? '– (' + e.fehler.replace(/\.$/, '') + ')' : db.formatiereNummer(e.format, jahr, e.naechste, Number(heute().slice(5, 7)));
+      };
+      nrWert.oninput = () => { nrHaken.checked = true; vorschau(); };
+      nrWert.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };   // nicht das Einrichtungs-Formular abschicken
+      vorschau();
+    }
     const ok = $('[data-imp="ok"]', ziel); if (!ok) return;
     ok.onclick = async () => {
       ok.disabled = true;
       const an = (sel) => $$(sel, ziel).filter((c) => c.checked);
       const profil = { ...state.profil };
+      let nrUebernommen = '';
+      if (nrHaken?.checked) {
+        const f2 = await nummernUebernehmen(profil, 'rechnung', nrBerechnen);
+        if (f2) { toast(f2); ok.disabled = false; return; }
+        nrUebernommen = $('[data-imp-nr-vorschau]', ziel).textContent;
+      }
       for (const c of an('[data-imp-firma]')) {
         const k = c.dataset.impFirma;
         if (k === 'adresse') Object.assign(profil, { strasse: f.strasse, plz: f.plz, ort: f.ort });
@@ -954,7 +984,8 @@ function rechnungImportVerdrahten(box, ids, IDS, neuZeichnen) {
       if (posIds.length) neu.positionen = [...new Set([...(neu.positionen || []), ...posIds])];
       await db.speichere('meta', neu, IDS);
       await ladeStammdaten();
-      toast(['Daten übernommen', nKunden && `${nKunden} ${nKunden === 1 ? 'Kunde' : 'Kunden'}`, posIds.length && `${posIds.length} ${posIds.length === 1 ? 'Position' : 'Positionen'}`].filter(Boolean).join(' · ') + '.');
+      toast(['Daten übernommen', nKunden && `${nKunden} ${nKunden === 1 ? 'Kunde' : 'Kunden'}`, posIds.length && `${posIds.length} ${posIds.length === 1 ? 'Position' : 'Positionen'}`,
+        nrUebernommen && `nächste Rechnungsnummer ${nrUebernommen}`].filter(Boolean).join(' · ') + '.');
       neuZeichnen();
     };
   };
@@ -1020,7 +1051,8 @@ async function starteEinrichtung(schritt = 0) {
     inhalt = `${mfeld('iban', 'IBAN', p.iban, MUSTER.iban, 'autocomplete="off"')}
       <label class="check"><input type="checkbox" name="girocode" ${p.girocode !== false ? 'checked' : ''}> QR-Code zum Bezahlen auf die Rechnung drucken</label>`;
   } else if (s.id === 'nummern') {
-    inhalt = `<div class="ein-nummern"><div><span class="hinweis">Deine erste E-Rechnung</span><strong data-ein-vorschau="rechnung">…</strong></div>
+    const weiter = (nks.rechnung[db.zaehlerSchluessel(p, Number(heute().slice(0, 4)))] || 0) > 0;   // z. B. aus alter Rechnung fortgeführt
+    inhalt = `<div class="ein-nummern"><div><span class="hinweis">Deine ${weiter ? 'nächste' : 'erste'} E-Rechnung</span><strong data-ein-vorschau="rechnung">…</strong></div>
         <div><span class="hinweis">Dein erstes Angebot</span><strong data-ein-vorschau="angebot">…</strong></div></div>
       <details class="mehr ein-nr-details"><summary>Lieber anders nummerieren? <span class="hinweis">(z. B. bisherige Nummern fortführen)</span></summary>
         ${nummernBlockHtml('rechnung', p)}${nummernBlockHtml('angebot', p)}</details>`;
@@ -4384,10 +4416,12 @@ function nummerFortfuehren(letzte, jahr) {
   if (!m) return { fehler: 'Die Nummer muss eine Zahl enthalten, z. B. RE-0815.' };
   let [, vorne, ziffern, hinten] = m;
   if (/[{}]/.test(vorne + hinten)) return { fehler: 'Bitte ohne geschweifte Klammern eingeben.' };
-  // Steht das aktuelle Jahr vorne drin, wird es zum Platzhalter – im neuen Jahr beginnt die Zählung dann neu.
-  const mitJahr = new RegExp(`(^|\\D)${jahr}(?=\\D|$)`).test(vorne);
-  if (mitJahr) vorne = vorne.replace(new RegExp(`(^|\\D)${jahr}(?=\\D|$)`), `$1{JJJJ}`);
-  return { format: `${vorne}{${'N'.repeat(ziffern.length)}}${hinten}`, reset: mitJahr ? 'jahr' : 'nie', naechste: Number(ziffern) + 1 };
+  // Steht ein Jahr vorne drin (dieses oder eines der letzten fünf), wird es zum Platzhalter – jedes Jahr beginnt die Zählung neu.
+  // Stammt die letzte Nummer aus einem früheren Jahr („RE-2025-0147“ im Jahr 2026), geht es mit RE-2026-0001 los.
+  const jm = vorne.match(/(^|\D)(20\d{2})(?=\D|$)/);
+  const nrJahr = jm && Number(jm[2]) <= jahr && Number(jm[2]) >= jahr - 5 ? Number(jm[2]) : 0;
+  if (nrJahr) vorne = vorne.replace(jm[0], `${jm[1]}{JJJJ}`);
+  return { format: `${vorne}{${'N'.repeat(ziffern.length)}}${hinten}`, reset: nrJahr ? 'jahr' : 'nie', naechste: nrJahr && nrJahr < jahr ? 1 : Number(ziffern) + 1 };
 }
 
 /** Das Bexeta-Logo als Muster (PNG-Daten-URL, wie ein hochgeladenes Logo) */

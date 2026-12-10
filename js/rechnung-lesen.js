@@ -92,6 +92,12 @@ export function liesXml(xmlText) {
   if (!wurzel || doc.getElementsByTagName('parsererror').length) return null;
   const e = { quelle: 'xml', verkaeufer: {}, bank: {}, kunden: [], positionen: [], kleinunternehmer: false };
   if (wurzel.localName === 'CrossIndustryInvoice') {
+    // Rechnungsnummer (BT-1) und Datum (BT-2, Format 102 = JJJJMMTT); Gutschriften (381) zählen nicht
+    if (text(wurzel, 'ExchangedDocument/TypeCode') !== '381') {
+      e.nummer = text(wurzel, 'ExchangedDocument/ID');
+      const d = text(wurzel, 'ExchangedDocument/IssueDateTime/DateTimeString');
+      if (/^\d{8}$/.test(d)) e.datum = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+    }
     const tx = pfad(wurzel, 'SupplyChainTradeTransaction')[0];
     const ag = pfad(tx, 'ApplicableHeaderTradeAgreement')[0];
     e.verkaeufer = ciiPartei(pfad(ag, 'SellerTradeParty')[0]) || {};
@@ -109,6 +115,11 @@ export function liesXml(xmlText) {
         preis, mwstSatz: satz === '' ? null : Number(satz) });
     }
   } else if (wurzel.localName === 'Invoice' || wurzel.localName === 'CreditNote') {
+    if (wurzel.localName === 'Invoice') {
+      e.nummer = sauber(kinder(wurzel, 'ID')[0]?.textContent);
+      const d = sauber(kinder(wurzel, 'IssueDate')[0]?.textContent);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) e.datum = d;
+    }
     e.verkaeufer = ublPartei(pfad(wurzel, 'AccountingSupplierParty/Party')[0]) || {};
     const k = ublPartei(pfad(wurzel, 'AccountingCustomerParty/Party')[0]); if (k?.name) e.kunden.push(k);
     const pm = pfad(wurzel, 'PaymentMeans')[0];
@@ -239,10 +250,51 @@ function positionAusZeile(zeile, vorher) {
   return null;
 }
 
+// Rechnungsnummer im Text: „Rechnungsnummer: RE-2026-0147“, „Rechnungs-Nr. 2026/15“, „Rechnung Nr. 147“, „Re.-Nr.“ …
+const NR_LABEL = /(?:^|[\s(|])(?:Rechnungs?\s?-?\s?(?:nummer|nr\.?|no\.?)|Rechnung\s+(?:Nr\.?|Nummer|No\.?)|Re\.?\s?-\s?Nr\.?|Belegs?\s?-?\s?(?:nummer|nr\.?)|Invoice\s+(?:No\.?|Number|#))\s*[:#]?\s*/i;
+const DATUM_DE = /^\d{1,2}\.\d{1,2}\.\d{2,4}$/;
+/** Erstes Wort, das wie eine Rechnungsnummer aussieht (mit Ziffer, kein Datum), sonst ''. */
+function nummernWert(t) {
+  const w = sauber(t).split(/\s+/)[0]?.replace(/[.,;:)]+$/, '') || '';
+  return w && /\d/.test(w) && w.length <= 30 && !DATUM_DE.test(w) && /^[\p{L}\d][\p{L}\d\-/._]*$/u.test(w) ? w : '';
+}
+/** Rechnungsnummer: hinter der Beschriftung, in der Zelle daneben oder darunter (Tabellenkopf). Sonst Titel „Rechnung 2026-0147“. */
+function nummerAusText(zeilen) {
+  for (let i = 0; i < zeilen.length; i++) {
+    const z = zeilen[i];
+    for (let j = 0; j < z.zellen.length; j++) {
+      const c = z.zellen[j];
+      const m = c.s.match(NR_LABEL);
+      if (!m) continue;
+      const rest = c.s.slice(m.index + m[0].length);
+      const wert = nummernWert(rest) || (!rest.trim() && nummernWert(z.zellen[j + 1]?.s));
+      if (wert) return wert;
+      // Wert steht in der nächsten Zeile unter der Beschriftung
+      const unten = zeilen.slice(i + 1, i + 3).find((u) => u.seite === z.seite);
+      const zelle = unten?.zellen.find((u) => Math.abs(u.x - c.x) < 40);
+      if (zelle && nummernWert(zelle.s)) return nummernWert(zelle.s);
+    }
+  }
+  for (const z of zeilen.filter((x) => x.seite === 1)) for (const c of z.zellen) {
+    const m = c.s.match(/^(?:Rechnung|Invoice)\s+(\S+)$/i);
+    if (m && nummernWert(m[1]) && /\d{2,}/.test(m[1])) return nummernWert(m[1]);
+  }
+  return '';
+}
+/** Rechnungsdatum als JJJJ-MM-TT (für „welche Rechnung ist die letzte?“). */
+function datumAusText(alles) {
+  const m = alles.match(/Rechnungsdatum[:\s]*(\d{1,2})\.(\d{1,2})\.(\d{2,4})/i) || alles.match(/\bDatum[:\s]*(\d{1,2})\.(\d{1,2})\.(\d{4})/i);
+  if (!m) return '';
+  const jahr = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${jahr}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+}
+
 /** Normale PDF (Text) auswerten. */
 function liesText(zeilen) {
   const alles = zeilen.map((z) => z.text).join('\n');
   const e = { quelle: 'text', verkaeufer: {}, bank: {}, kunden: [], positionen: [], adressen: adressen(zeilen), kleinunternehmer: /§\s?19\s?(abs\.?\s?1\s?)?UStG/i.test(alles) };
+  e.nummer = nummerAusText(zeilen);
+  e.datum = datumAusText(alles);
   e.ibans = ibansIn(alles);
   e.bank.iban = e.ibans[0] || '';
   e.bank.bic = alles.match(/\bBIC(?:\s*\/\s*SWIFT)?[:\s]*([A-Z]{4}\s?[A-Z]{2}\s?[A-Z0-9]{2}(?:\s?[A-Z0-9]{3})?)\b/)?.[1]?.replace(/\s/g, '') || '';
@@ -372,5 +424,18 @@ export async function liesRechnungen(dateien, fortschritt = () => {}) {
     const neu = { name, einheit: p.einheit || 'Stk.', preis: Math.round(p.preis * 10000) / 10000, mwstSatz: satz ?? alt?.mwstSatz ?? null };
     if (alt) Object.assign(alt, neu); else positionen.push(neu);
   }
-  return { firma, kunden, positionen, dateien: status };
+  return { firma, kunden, positionen, dateien: status, letzteNummer: letzteNummer(ergebnisse) };
+}
+
+/** Laufende Nummer am Ende („RE-2026-0147“ → 147). */
+const laufende = (nr) => Number(String(nr).match(/(\d+)\D*$/)?.[1] || 0);
+/**
+ * Die zuletzt geschriebene Rechnung: neuestes Datum, bei gleichem/fehlendem Datum die höchste laufende Nummer.
+ * Test-Rechnungen (TEST-…) zählen nicht. → { nummer, datum, alle: [Nummern] } oder null
+ */
+export function letzteNummer(ergebnisse) {
+  const liste = ergebnisse.filter((e) => e.nummer && !/^TEST-/i.test(e.nummer)).map((e) => ({ nummer: e.nummer, datum: e.datum || '' }));
+  if (!liste.length) return null;
+  liste.sort((a, b) => (a.datum && b.datum && a.datum !== b.datum ? b.datum.localeCompare(a.datum) : laufende(b.nummer) - laufende(a.nummer)));
+  return { ...liste[0], alle: [...new Set(liste.map((x) => x.nummer))] };
 }
