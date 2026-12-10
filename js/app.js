@@ -1026,7 +1026,7 @@ async function starteEinrichtung(schritt = 0) {
   window.onresize = null;
   const SCHRITTE = einrichtungSchritte();
   schritt = Math.max(0, Math.min(schritt, SCHRITTE.length - 1));
-  if (!einrichtungKontext) await db.speichere('meta', schritt, 'einrichtungSchritt');
+  if (!einrichtungKontext) { await db.speichere('meta', schritt, 'einrichtungSchritt'); await db.loesche('meta', 'einrichtungPause'); }
   const s = SCHRITTE[schritt];
   document.body.classList.remove('willkommen');
   const voll = !istTest();                                         // Vollversion: echte Daten, kein „Muster übernehmen“
@@ -1583,7 +1583,7 @@ async function starteEinrichtung(schritt = 0) {
     if (a === 'ueberspringen') return starteEinrichtung(schritt + 1);
     if (a === 'alles') { await speichereTaetigkeiten(TAETIGKEITEN.map((x) => x.id)); return starteEinrichtung(schritt + 1); }
     if (a === 'abbrechen' && einrichtungKontext) { beendeRundgang(); const ziel = '#' + startseite(); if (location.hash === ziel) route(); else location.hash = ziel; return; }
-    if (a === 'abbrechen') { beendeRundgang(); location.hash = profilOk() || voll ? '#' + startseite() : '#profil'; route(); toast(ton('Kein Problem – „Profil ausfüllen“ im Assistenten bringt dich zurück.', 'Du kannst die Einrichtung jederzeit über „Profil ausfüllen“ im Assistenten fortsetzen.')); }
+    if (a === 'abbrechen') { await db.speichere('meta', true, 'einrichtungPause'); beendeRundgang(); location.hash = profilOk() || voll ? '#' + startseite() : '#profil'; route(); toast(ton('Kein Problem – „Profil ausfüllen“ im Assistenten bringt dich zurück.', 'Du kannst die Einrichtung jederzeit über „Profil ausfüllen“ im Assistenten fortsetzen.')); }
   }; });
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -1975,8 +1975,9 @@ async function route() {
     state.rundgangGeprueft = true;
     const ve = await db.hole('meta', 'vollEinrichtung');
     const es = await db.hole('meta', 'einrichtungSchritt');
-    void es;
     if (ve == null) { await db.speichere('meta', 'gezeigt', 'vollEinrichtung'); setTimeout(() => starteRundgang(0), 0); }
+    // Neu geladen mitten in der Einrichtung: dort weitermachen, wo man war (nicht nach bewusstem „Abbrechen“)
+    else if (ve !== 'fertig' && es != null && !(await db.hole('meta', 'einrichtungPause'))) setTimeout(() => starteEinrichtung(es), 0);
   }
   if (!state.rundgangGeprueft) {
     state.rundgangGeprueft = true;
@@ -1984,7 +1985,7 @@ async function route() {
     if (direkt && istTest()) setTimeout(richtigStarten, 0);
     else if (ersterStart && (await db.hole('meta', 'rundgang')) !== 'gesehen') setTimeout(() => (istTest() ? zeigeIntro((wahl) => (wahl === 'starten' ? richtigStarten() : starteRundgang(0))) : starteRundgang(0)), 0);
     else if (istTest() && new URLSearchParams(location.search).has('intro')) setTimeout(() => zeigeIntro(), 0);   // zum Ansehen: ?intro
-    else { const es = await db.hole('meta', 'einrichtungSchritt'); if (es != null && (await db.hole('meta', 'onboarding')) === 'aktiv') setTimeout(() => starteEinrichtung(es), 0); }
+    else { const es = await db.hole('meta', 'einrichtungSchritt'); if (es != null && (await db.hole('meta', 'onboarding')) === 'aktiv' && !(await db.hole('meta', 'einrichtungPause'))) setTimeout(() => starteEinrichtung(es), 0); }
   }
   let [name, query] = (location.hash.slice(1) || (ersterStart ? 'profil' : startseite())).split('?');
   if (name === 'kaufen') { name = startseite(); query = ''; history.replaceState(null, '', '#' + name); setTimeout(kaufDialog, 400); }
@@ -4709,7 +4710,7 @@ async function zeigeProfil() {
   if ($('#dev-lizenz')) $('#dev-lizenz').onclick = async () => {
     if (istTest()) await db.speichere('meta', { status: 'aktiv', quelle: 'entwickler', seit: new Date().toISOString() }, 'lizenz');
     else await db.loesche('meta', 'lizenz');
-    for (const k of ['vollEinrichtung', 'einrichtungSchritt']) await db.loesche('meta', k);
+    for (const k of ['vollEinrichtung', 'einrichtungSchritt', 'einrichtungPause']) await db.loesche('meta', k);
     modusSetze('assistent');
     state.rundgangGeprueft = false;
     await ladeStammdaten(); toast(istTest() ? 'Testversion aktiv.' : 'Vollversion aktiv (nur Entwicklung).'); route();
