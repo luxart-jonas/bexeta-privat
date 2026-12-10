@@ -1185,3 +1185,14 @@ input.erkannt, select.erkannt { border-color: #2e9e5b !important; background: #f
 .erkannt-marke { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #dff3e6; color: #1f7a44; font-size: .72rem; font-weight: 700; vertical-align: 1px; }
 label.erkannt-check { background: #f1fbf4; border-radius: 8px; padding: 6px 8px; outline: 1px solid #bfe5cc; }
 .ein-import-zu { margin-bottom: 12px; }
+
+/* Geschäftsfeld-Auswahl oben auf dem Blatt (wie Buchhaltung) */
+.blatt-geschaeft { display: block; margin: 0 0 6px; padding: 4px 28px 4px 10px; font: inherit; font-size: .85rem; font-weight: 600;
+  color: var(--blatt-ak, var(--akzent)); border: 1.5px dashed var(--blatt-ak, var(--akzent)); border-radius: 8px; background-color: #fff; cursor: pointer; width: fit-content; max-width: 100%; }
+.blatt-geschaeft:focus { outline: 2px solid var(--blatt-ak, var(--akzent)); outline-offset: 1px; }
+/* „＋“ unter der letzten Position */
+.tabelle tr.pos-plus td { padding: 6px 4px; border-bottom: 0; background: none; }
+.pos-plus-knopf { width: 100%; padding: 8px; font: inherit; font-weight: 600; color: var(--blatt-ak, var(--akzent)); background: transparent;
+  border: 1.5px dashed var(--blatt-ak, var(--akzent)); border-radius: 8px; cursor: pointer; opacity: .75; }
+.pos-plus-knopf:hover, .pos-plus-knopf:focus-visible { opacity: 1; background: color-mix(in srgb, var(--blatt-ak, var(--akzent)) 8%, transparent); }
+@media print { .blatt-geschaeft, tr.pos-plus { display: none !important; } }

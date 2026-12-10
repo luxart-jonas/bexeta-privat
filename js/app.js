@@ -60,6 +60,14 @@ function absenderFuer(geschaeft) {
   return { ...p, name: p.nameGewerbe.trim(), kontoinhaber: p.kontoinhaber || p.name };   // Konto lautet weiter auf den eigenen Namen
 }
 const gewerbeAktiv = () => !!state.profil?.nameGewerbe?.trim();
+/** Kurzname eines Geschäftsfelds für Auswahlmenüs (wie in der Buchhaltung, z. B. „Kameramann“ / „Gerätevermietung“). */
+const geschaeftLabel = (g) => (g === 'gewerbe' ? state.profil?.labelGewerbe?.trim() || 'Gewerblich' : state.profil?.labelHaupt?.trim() || 'Hauptgeschäft');
+/** Feldgruppe „Zweites Geschäftsfeld“ (Einrichtung und Profil). */
+const geschaeftsfelderHtml = (p, offen) => `<details class="mehr ein-gf" ${offen || p.nameGewerbe ? 'open' : ''}><summary>Zwei Geschäftsfelder? <span class="hinweis">(optional, z. B. Kameramann + gewerbliche Gerätevermietung)</span></summary>
+    <p class="hinweis">Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt. Beim Schreiben wählst du dann oben auf dem Blatt, welches Geschäft die Rechnung stellt.</p>
+    <div class="reihe">${feld('labelHaupt', 'Kurzname Hauptgeschäft', p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"')}${feld('labelGewerbe', 'Kurzname zweites Geschäft', p.labelGewerbe || '', 'placeholder="z. B. Gerätevermietung" autocomplete="off"')}</div>
+    ${feld('nameGewerbe', 'Name im Rechnungskopf (zweites Geschäft, gewerblich)', p.nameGewerbe || '', 'placeholder="z. B. Gerätevermietung · Max Muster" autocomplete="off"')}
+  </details>`;
 const farbVars = (farbe) => `--f:${esc(farbe || '#888')};--fs:${schriftAuf(farbe || '#888')}`;
 
 function toast(text) {
@@ -819,7 +827,9 @@ let einrichtungKontext = null;
 const einrichtungSchritte = () => (einrichtungKontext
   ? EINRICHTUNG.filter((s) => einrichtungKontext.nur.includes(s.id))
   : EINRICHTUNG.filter((s) => (['schreiben', 'vorlage', 'tage', 'abrechnen'].includes(s.id) ? nutztKalender() : s.id === 'mengen' ? !nutztKalender() : true))
-    .filter((s) => istTest() || !NUR_DEMO.includes(s.id)));
+    .filter((s) => istTest() || !NUR_DEMO.includes(s.id))
+    // Vollversion: Rechnungsvorlagen kommen erst später (eigener Assistent unter „Rechnungsvorlagen“) – nach den Positionen geht es direkt zur Rechnung
+    .filter((s) => istTest() || s.id !== 'vorlage'));
 /** Texte der Einrichtung in der Vollversion – echte Daten, die grauen Angaben sind nur Beispiele. */
 const VOLL_TEXT = {
   logo: 'Lade jetzt dein Logo hoch. Es erscheint auf jeder E-Rechnung. Ohne Logo geht es auch – dann einfach weiter.',
@@ -887,7 +897,7 @@ function vorlageKopplungHtml(v) {
       ...andere.map((x) => [`nach:${x.id}`, `Danach zweite Rechnung: „${x.name}“`]),
       ...andere.filter((x) => !x.gekoppeltMit || x.gekoppeltMit === v?.id).map((x) => [`zu:${x.id}`, `Ist die zweite Rechnung zu „${x.name}“`])], wert)
       : `<p class="hinweis"><strong>So geht’s:</strong> ${einrichtungKontext ? 'Speichere diese Vorlage und leg danach' : 'Unten „Speichern + weitere Vorlage“ antippen und'} die zweite Vorlage an (z. B. „Schnittplatz“) – dort kannst du sie dann mit dieser koppeln.</p>`}
-    ${gewerbeAktiv() ? auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', [['', `Hauptgeschäft (${state.profil.name || ''})`], ['gewerbe', `Gewerblich (${state.profil.nameGewerbe})`]], v?.geschaeft || '') : ''}
+    ${gewerbeAktiv() ? auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', [['', `${geschaeftLabel(null)} (${state.profil.name || ''})`], ['gewerbe', `${geschaeftLabel('gewerbe')} (${state.profil.nameGewerbe})`]], v?.geschaeft || '') : ''}
   </details>`;
 }
 /** Kunden, die die Einrichtung aus hochgeladenen Rechnungen übernommen hat (und die es noch gibt). */
@@ -1078,7 +1088,8 @@ async function starteEinrichtung(schritt = 0) {
     inhalt = `${pruefFelder.length ? `<details class="mehr ein-import-zu"><summary>📄 Noch eine alte Rechnung hochladen</summary>${rechnungImportHtml()}</details>` : rechnungImportHtml()}${mfeld('name', 'Name / Firma', p.name, B.firma, 'autocomplete="organization"')}
       ${mfeld('strasse', 'Straße und Hausnummer', p.strasse, MUSTER.strasse, 'autocomplete="street-address"')}
       <div class="reihe">${mfeld('plz', 'PLZ', p.plz, MUSTER.plz, 'inputmode="numeric" autocomplete="postal-code"')}${mfeld('ort', 'Ort', p.ort, MUSTER.ort, 'autocomplete="address-level2"')}</div>
-      <div class="reihe">${mfeld('email', 'E-Mail <span class="hinweis">(optional)</span>', p.email, MUSTER.email, 'type="email" autocomplete="email"')}${mfeld('telefon', 'Telefon <span class="hinweis">(optional)</span>', p.telefon, MUSTER.telefon, 'type="tel" autocomplete="tel"')}</div>`;
+      <div class="reihe">${mfeld('email', 'E-Mail <span class="hinweis">(optional)</span>', p.email, MUSTER.email, 'type="email" autocomplete="email"')}${mfeld('telefon', 'Telefon <span class="hinweis">(optional)</span>', p.telefon, MUSTER.telefon, 'type="tel" autocomplete="tel"')}</div>
+      ${voll ? geschaeftsfelderHtml(p) : ''}`;
   } else if (s.id === 'steuer') {
     pruefFelder = ['steuernummer', 'ustId'].filter((n) => erkannt.includes(n) && p[n]);
     if (pruefFelder.length || erkannt.includes('kleinunternehmer')) {
@@ -1312,8 +1323,8 @@ async function starteEinrichtung(schritt = 0) {
   if (textFest) text = textFest;
   const mitMuster = s.id === 'tage' || voll ? false : !!$$('[data-muster]', Object.assign(document.createElement('div'), { innerHTML: inhalt })).length;
   const letzter = s.id === 'kasse';
-  const abschluss = !letzter && schritt === SCHRITTE.length - 1 && (voll || !!einrichtungKontext);   // Vollversion endet nach der Vorlage
-  const weiterText = pruefFelder.length && !abschluss ? ton('✓ Stimmt – weiter', '✓ Stimmt so – weiter') : abschluss ? (einrichtungKontext ? 'Speichern' : 'Einrichtung abschließen') : fallback ? (nutztKalender() ? 'Zum Kalender →' : 'Zur E-Rechnung →')
+  const abschluss = !letzter && schritt === SCHRITTE.length - 1 && (voll || !!einrichtungKontext);   // Vollversion endet nach den Positionen
+  const weiterText = pruefFelder.length && !abschluss ? ton('✓ Stimmt – weiter', '✓ Stimmt so – weiter') : abschluss ? (einrichtungKontext ? 'Speichern' : ton('Weiter zur ersten Rechnung 🚀', 'Weiter zur ersten Rechnung →')) : fallback ? (nutztKalender() ? 'Zum Kalender →' : 'Zur E-Rechnung →')
     : letzter ? ton('🚀 E-Rechnung erstellen', 'E-Rechnung erstellen') : s.id === 'logo' ? (p.logo ? 'Weiter →' : 'Ohne Logo weiter →') : s.id === 'schreiben' ? ton('⚡ Noch schneller – weiter →', 'Noch schneller? Vorlage und Kalender') : ['tage', 'abrechnen'].includes(s.id) ? 'Weiter →' : mitMuster ? 'Mit meinen Daten weiter →' : 'Weiter →';
   box.innerHTML = `
     <div class="rg-inhalt ein-inhalt">
@@ -1557,9 +1568,9 @@ async function starteEinrichtung(schritt = 0) {
     await db.speichere('meta', 'fertig', 'vollEinrichtung');
     await db.speichere('meta', 'fertig', 'onboarding');
     beendeRundgang();
-    const ziel = '#' + startseite();
-    if (location.hash === ziel) route(); else location.hash = ziel;
-    toast('Die Einrichtung ist abgeschlossen. Du kannst jetzt deine erste E-Rechnung schreiben.');
+    // Direkt zur eigentlichen Rechnung (Rechnungsvorlagen richtet später der Assistent unter „Rechnungsvorlagen“ ein)
+    if (location.hash === '#rechnung-neu') route(); else location.hash = '#rechnung-neu';
+    toast(ton('Alles eingerichtet! 🎉 Jetzt deine erste E-Rechnung – einfach auf dem Blatt ausfüllen.', 'Die Einrichtung ist abgeschlossen. Fülle jetzt deine erste E-Rechnung direkt auf dem Blatt aus.'));
   };
   $$('[data-bestand]', box).forEach((b) => b.onclick = () => {
     const a = ASSISTENT[einrichtungKontext.bereich];
@@ -1594,7 +1605,8 @@ async function starteEinrichtung(schritt = 0) {
     if (s.id === 'taetigkeit') await speichereTaetigkeiten($$('[data-t]:checked', box).map((c) => c.value));
     if (s.id === 'adresse') {
       if (!t('name') || !t('strasse') || !t('plz') || !t('ort')) return fehler(leer);
-      await speichern({ name: t('name'), strasse: t('strasse'), plz: t('plz'), ort: t('ort'), email: t('email'), telefon: t('telefon'), land: state.profil.land || 'DE' });
+      await speichern({ name: t('name'), strasse: t('strasse'), plz: t('plz'), ort: t('ort'), email: t('email'), telefon: t('telefon'), land: state.profil.land || 'DE',
+        ...(form.nameGewerbe ? { nameGewerbe: t('nameGewerbe'), labelHaupt: t('labelHaupt'), labelGewerbe: t('labelGewerbe') } : {}) });
     }
     if (s.id === 'steuer') {
       if (!t('steuernummer') && !t('ustId')) return fehler(voll ? 'Bitte gib die Steuernummer oder die USt-IdNr. an.' : ton('Eins von beiden brauchen wir – sonst meckert das Finanzamt. 🧐 Oder nimm das Muster.', 'Bitte gib die Steuernummer oder die USt-IdNr. an – oder übernimm für den Test das Muster.'));
@@ -2597,7 +2609,7 @@ async function zeigeProjekte() {
   const aktiv = state.projekte.filter((p) => !p.archiviert);
   const archiv = state.projekte.filter((p) => p.archiviert);
   const offen = (await db.alle('zeiteintraege')).filter((z) => !z.rechnungId && istAbrechenbar(z));
-  const gf = (p) => (gewerbeAktiv() ? ` · ${p.geschaeft === 'gewerbe' ? esc(state.profil.nameGewerbe) : 'Hauptgeschäft'}` : '');
+  const gf = (p) => (gewerbeAktiv() ? ` · ${esc(geschaeftLabel(p.geschaeft))}` : '');
   const karte = (p) => {
     const pos = vorlagePositionen(p);
     const netto = pos.reduce((a, x) => a + Math.round(x.menge * x.einzelpreis * 100), 0);
@@ -2681,11 +2693,11 @@ function projektDialog(p, danach, ctx = {}) {
       <div id="extras-box"></div></details>
     ${(() => {
       const andere = state.projekte.filter((x) => x.id !== p.id && (!x.archiviert || x.id === p.gekoppeltMit));
-      const gfLabel = (x) => (x.geschaeft === 'gewerbe' ? 'gewerblich' : 'Hauptgeschäft');
+      const gfLabel = (x) => geschaeftLabel(x.geschaeft);
       return `<details class="mehr" ${p.gekoppeltMit || p.geschaeft === 'gewerbe' ? 'open' : ''}><summary>🔗 Zweite Rechnung koppeln & Geschäftsfeld <span class="hinweis">(optional)</span></summary>
       ${auswahl('gekoppeltMit', 'Zweite Rechnung koppeln', [['', '— keine —'], ...andere.map((x) => [x.id, `${x.name} (${gfLabel(x)})`])], p.gekoppeltMit || '')}
       <p class="hinweis" style="margin-top:-4px">Rechnest du diese Vorlage ab, macht Bexeta direkt danach die zweite Rechnung aus der gekoppelten Vorlage fertig – mit denselben Tagen (z. B. Editor → Schnittplatz, Kameramann → Kamera-Equipment). Hat sie keinen eigenen Kunden, bekommt sie den Kunden der ersten Rechnung.${andere.length ? '' : ' <strong>Leg dafür zuerst die zweite Vorlage an</strong> (z. B. „Schnittplatz“).'}</p>
-      ${auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', [['', `Hauptgeschäft (${state.profil.name || 'Name aus dem Profil'})`], ['gewerbe', `Gewerblich (${state.profil.nameGewerbe || 'zweiter Name – im Profil eintragen'})`]], p.geschaeft || '')}
+      ${auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', [['', `${geschaeftLabel(null)} (${state.profil.name || 'Name aus dem Profil'})`], ['gewerbe', `${geschaeftLabel('gewerbe')} (${state.profil.nameGewerbe || 'zweiter Name – im Profil eintragen'})`]], p.geschaeft || '')}
       ${gewerbeAktiv() ? '' : '<p class="hinweis" style="margin-top:-4px">Den Namen für das gewerbliche Geschäftsfeld trägst du unter <a class="link" href="#profil">Profil</a> → „Zweites Geschäftsfeld“ ein.</p>'}
     </details>`;
     })()}
@@ -3856,6 +3868,16 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     else { p.einzelpreis = String(x); delete p.bruttoPreis; }
   };
 
+  /** Neue Position (leer oder aus einer gespeicherten) anhängen und ihre Sprechblase öffnen. */
+  function neuePositionAufBlatt(l) {
+    const p = leerePosition();
+    if (l) Object.assign(p, { beschreibung: l.name, einheit: l.einheit, einzelpreis: l.einzelpreis, mwstSatz: l.mwstSatz ?? 19, kategorie: kategorieVon(l) });
+    else Object.assign(p, { einheit: 'Stk.', einzelpreis: '', kategorie: 'sonstiges' });
+    f.positionen = f.positionen.filter((x) => String(x.beschreibung).trim() || num(x.einzelpreis) || x === blase?.p);
+    f.positionen.push(p);
+    oeffne({ art: 'pos', p });
+  }
+
   function renderVorschau() {
     const r = entwurf();
     const mitMwst = mitMwstJetzt();
@@ -3866,6 +3888,17 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     const blatt = $('#blatt');
     blatt.innerHTML = `${rechnungsblattHtml(blattR)}
       <button type="button" class="blatt-notiz ${f.notiz ? 'hat' : ''}" data-zone="notiz">${f.notiz ? `✏️ ${esc(f.notiz)}` : '＋ Notiz oder Schlusstext (optional)'}</button>`;
+    // Geschäftsfeld wie in der Buchhaltung: Auswahl direkt über dem Absender
+    if (gewerbeAktiv() && !alsAngebot) {
+      $('.blatt-kopf > div', blatt)?.insertAdjacentHTML('afterbegin', `<select class="blatt-geschaeft" aria-label="Welches Geschäft stellt die Rechnung?" title="Welches Geschäft stellt die Rechnung?">
+        <option value="">${esc(geschaeftLabel(null))}</option><option value="gewerbe" ${f.geschaeft === 'gewerbe' ? 'selected' : ''}>${esc(geschaeftLabel('gewerbe'))}</option></select>`);
+      const gs = $('.blatt-geschaeft', blatt);
+      gs.onclick = (e) => e.stopPropagation();
+      gs.onchange = () => { f.geschaeft = gs.value || null; f.manuell.geschaeft = true; renderVorschau(); };
+    }
+    // „＋“ unter der letzten Position: neue Zeile direkt auf dem Blatt
+    $('.tabelle tbody', blatt)?.insertAdjacentHTML('beforeend', '<tr class="pos-plus"><td colspan="6"><button type="button" class="pos-plus-knopf" data-pos-plus>＋ Position hinzufügen</button></td></tr>');
+    $('[data-pos-plus]', blatt).onclick = (e) => { e.stopPropagation(); neuePositionAufBlatt(); };
     // Antippbare Zonen
     const zonen = { kunde: $('.blatt-kopf .r', blatt), kopf: $('.blatt-titel', blatt), meta: $('.blatt-meta', blatt), summe: $('.summen', blatt) };
     for (const [art, el] of Object.entries(zonen)) if (el) { el.dataset.zone = art; }
@@ -3875,7 +3908,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
       el.onclick = () => oeffne({ art: el.dataset.zone });
       el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } };
     });
-    $$('.tabelle tbody tr:not(.kat-zeile)', blatt).forEach((tr, i) => {
+    $$('.tabelle tbody tr:not(.kat-zeile):not(.pos-plus)', blatt).forEach((tr, i) => {
       const p = liste[i];
       if (!p) return;
       tr.classList.add('zone', 'pos-zone'); tr.tabIndex = 0; tr.setAttribute('role', 'button'); tr.setAttribute('aria-label', `Position ${i + 1} ändern`);
@@ -3935,7 +3968,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
       html = `<div class="ein-pop-kopf">${alsAngebot ? 'Angebotsnummer' : 'Rechnungsnummer'}</div>
         <input class="ein-pop-text" data-k="nummer" value="${esc(f.nummer || f.nummerAuto)}" aria-label="Nummer" autocomplete="off">
         <p class="hinweis">Normalerweise so lassen – die Nummer vergibt Bexeta automatisch und lückenlos.${alsAngebot ? '' : ' Ändern nur, wenn du eine extern geschriebene Rechnung nachträgst.'}</p>
-        ${gewerbeAktiv() ? `<label>Geschäftsfeld (Name im Kopf)<select data-k="geschaeft"><option value="">${esc(state.profil.name)}</option><option value="gewerbe" ${f.geschaeft === 'gewerbe' ? 'selected' : ''}>${esc(state.profil.nameGewerbe)}</option></select></label>` : ''}${fuss()}`;
+        ${gewerbeAktiv() ? `<label>Geschäftsfeld<select data-k="geschaeft"><option value="">${esc(geschaeftLabel(null))} – ${esc(state.profil.name)}</option><option value="gewerbe" ${f.geschaeft === 'gewerbe' ? 'selected' : ''}>${esc(geschaeftLabel('gewerbe'))} – ${esc(state.profil.nameGewerbe)}</option></select></label>` : ''}${fuss()}`;
     } else if (was.art === 'meta') {
       html = `<div class="ein-pop-kopf">Daten ${alsAngebot ? 'zum Angebot' : 'zur Rechnung'}</div>
         <div class="pop-felder">
@@ -4082,15 +4115,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     $('#zusammen')?.addEventListener('change', (e) => { f.zusammenfassen = e.target.checked; neuAufbauen(); });
     $$('[data-z]').forEach((c) => c.onchange = () => { c.checked ? f.ausgewaehlt.add(c.dataset.z) : f.ausgewaehlt.delete(c.dataset.z); neuAufbauen(); });
     // --- Positionen dazunehmen
-    $$('[data-plus]', view).forEach((b) => b.onclick = () => {
-      const l = leistung(b.dataset.plus);
-      const p = leerePosition();
-      if (l) { Object.assign(p, { beschreibung: l.name, einheit: l.einheit, einzelpreis: l.einzelpreis, mwstSatz: l.mwstSatz ?? 19, kategorie: kategorieVon(l) }); }
-      else Object.assign(p, { einheit: 'Stk.', einzelpreis: '', kategorie: 'sonstiges' });
-      f.positionen = f.positionen.filter((x) => String(x.beschreibung).trim() || num(x.einzelpreis) || x === blase?.p);
-      f.positionen.push(p);
-      oeffne({ art: 'pos', p });
-    });
+    $$('[data-plus]', view).forEach((b) => b.onclick = () => neuePositionAufBlatt(leistung(b.dataset.plus)));
     window.onresize = () => { if (blase) platziere(); };
     // --- Erstellen
     // Letzter Check-up wie in der Buchhaltung: roter Pfeil wandert über die wichtigen Stellen, dann erst erstellen
@@ -4588,10 +4613,7 @@ async function zeigeProfil() {
       <h2 style="margin-top:0">Deine Firmendaten</h2>
       <p class="hinweis">Erscheinen automatisch auf jeder E-Rechnung. Rot markierte Felder sind Pflicht (§ 14 UStG).</p>
       ${feld('name', 'Name / Firma *', p.name, 'required autocomplete="organization"')}
-      <details class="mehr" ${p.nameGewerbe ? 'open' : ''}><summary>Zweites Geschäftsfeld <span class="hinweis">(optional, z. B. gewerbliche Vermietung)</span></summary>
-        <p class="hinweis">Adresse, Steuernummer, Bank, Logo und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt. Welche Rechnungsvorlage zu welchem Geschäftsfeld gehört, stellst du in der Vorlage ein.</p>
-        ${feld('nameGewerbe', 'Name im Rechnungskopf (gewerblich)', p.nameGewerbe || '', 'placeholder="z. B. ExoRent – Exoskelett-Vermietung · Max Muster"')}
-      </details>
+      ${geschaeftsfelderHtml(p)}
       <div class="feld"><label>Logo <span class="hinweis">(optional – Aussehen der E-Rechnung unter <a class="link" href="#design">Design</a>)</span></label>
         <div class="logo-feld"><img id="logo-vorschau" alt="Dein Logo" ${p.logo ? `src="${esc(p.logo)}"` : 'hidden'}>
           <label class="btn klein" style="margin:0;color:var(--text)">${p.logo ? 'Logo ändern…' : 'Logo wählen…'}<input type="file" id="logo-datei" accept="image/png,image/jpeg" hidden></label>
