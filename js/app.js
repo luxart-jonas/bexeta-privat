@@ -3901,26 +3901,51 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     else { p.einzelpreis = String(x); delete p.bruttoPreis; }
   };
 
-  /** „＋“: neues Geschäftsfeld direkt beim Schreiben anlegen – danach ist es ausgewählt. */
-  function neuesGeschaeftsfeldDialog() {
+  /** Geschäftsfeld anlegen („＋“), bearbeiten oder löschen (ausgewählten Knopf nochmal antippen). id: undefined = neu, '' = Hauptgeschäft. */
+  function geschaeftsfeldDialog(id) {
     const p = state.profil;
-    const erstes = !gewerbeAktiv();
-    oeffneDialog(`<h2>Neues Geschäftsfeld</h2>
-      <p class="hinweis">Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt.</p>
-      ${feld('kurz', 'Kurzname *', '', 'placeholder="z. B. Gerätevermietung" autocomplete="off" required')}
-      ${feld('name', 'Name oben auf der Rechnung *', '', `placeholder="z. B. Gerätevermietung · ${esc(p.name || 'Max Muster')}" autocomplete="off" required`)}
-      ${erstes ? `${feld('labelHaupt', `Und wie heißt dein Hauptgeschäft? <span class="hinweis">(Kopf: ${esc(p.name || '')})</span>`, p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"')}` : ''}
-      <div class="fuss"><button type="submit" value="abbrechen" formnovalidate>Abbrechen</button><button type="submit" class="primaer">Anlegen</button></div>`, {
-      onSubmit: async (d) => {
-        const kurz = String(d.kurz || '').trim(); const name = String(d.name || '').trim();
-        if (!kurz || !name) { toast('Bitte Kurzname und Namen für die Rechnung eintragen.'); return false; }
+    const neu = id === undefined;
+    const haupt = id === '';
+    const gf = neu || haupt ? null : geschaeftsfeld(id);
+    if (!neu && !haupt && !gf) return;
+    const erstes = neu && !gewerbeAktiv();
+    oeffneDialog(`<h2>${neu ? 'Neues Geschäftsfeld' : haupt ? 'Hauptgeschäft' : 'Geschäftsfeld bearbeiten'}</h2>
+      <p class="hinweis">${haupt ? `Oben auf der Rechnung steht beim Hauptgeschäft dein Name aus dem <a class="link" href="#profil">Profil</a>: <strong>${esc(p.name || '')}</strong>.`
+        : 'Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt.'}</p>
+      ${haupt ? feld('labelHaupt', 'Kurzname *', p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off" required')
+        : `${feld('kurz', 'Kurzname *', gf?.kurz || '', 'placeholder="z. B. Gerätevermietung" autocomplete="off" required')}
+           ${feld('name', 'Name oben auf der Rechnung *', gf?.name || '', `placeholder="z. B. Gerätevermietung · ${esc(p.name || 'Max Muster')}" autocomplete="off" required`)}`}
+      ${erstes ? feld('labelHaupt', `Und wie heißt dein Hauptgeschäft? <span class="hinweis">(Kopf: ${esc(p.name || '')})</span>`, p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"') : ''}
+      <div class="fuss">${gf ? '<button type="submit" value="loeschen" class="link-btn gf-loeschen" formnovalidate>🗑 Löschen</button>' : ''}
+        <button type="submit" value="abbrechen" formnovalidate>Abbrechen</button><button type="submit" class="primaer">${neu ? 'Anlegen' : 'Speichern'}</button></div>`, {
+      onSubmit: async (d, form, knopf) => {
         const alt = await db.holeProfil();
-        const gf = { id: neueGfId(), kurz, name };
-        const neu = { ...alt, geschaeftsfelder: [...geschaeftsfelder(alt), gf], ...(erstes && String(d.labelHaupt || '').trim() ? { labelHaupt: String(d.labelHaupt).trim() } : {}) };
-        await db.speichereProfil(neu);
-        state.profil = neu;
-        f.geschaeft = gf.id; f.manuell.geschaeft = true;
-        toast(`„${kurz}“ angelegt ✓ – ab jetzt einfach antippen.`);
+        const liste = geschaeftsfelder(alt);
+        const w = (k) => String(d[k] || '').trim();
+        let profil;
+        if (knopf?.value === 'loeschen') {
+          const vorlagen = state.projekte.filter((x) => x.geschaeft === gf.id).length;
+          if (!(await bestaetige(`„${gf.kurz}“ löschen?${vorlagen ? `\n\n${vorlagen} Rechnungsvorlage(n) laufen dann über das Hauptgeschäft.` : ''}\nFertige Rechnungen bleiben unverändert.`))) return false;
+          profil = { ...alt, geschaeftsfelder: liste.filter((x) => x.id !== gf.id) };
+          if (f.geschaeft === gf.id) f.geschaeft = null;
+          toast(`„${gf.kurz}“ gelöscht.`);
+        } else if (haupt) {
+          if (!w('labelHaupt')) { toast('Bitte einen Kurznamen eintragen.'); return false; }
+          profil = { ...alt, labelHaupt: w('labelHaupt') };
+          toast('Gespeichert ✓');
+        } else {
+          if (!w('kurz') || !w('name')) { toast('Bitte Kurzname und Namen für die Rechnung eintragen.'); return false; }
+          if (gf) profil = { ...alt, geschaeftsfelder: liste.map((x) => (x.id === gf.id ? { ...x, kurz: w('kurz'), name: w('name') } : x)) };
+          else {
+            const nf = { id: neueGfId(), kurz: w('kurz'), name: w('name') };
+            profil = { ...alt, geschaeftsfelder: [...liste, nf], ...(erstes && w('labelHaupt') ? { labelHaupt: w('labelHaupt') } : {}) };
+            f.geschaeft = nf.id;
+          }
+          f.manuell.geschaeft = true;
+          toast(gf ? 'Gespeichert ✓' : `„${w('kurz')}“ angelegt ✓ – ab jetzt einfach antippen.`);
+        }
+        await db.speichereProfil(profil);
+        state.profil = profil;
         renderVorschau();
       },
     });
@@ -3946,15 +3971,21 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     const blatt = $('#blatt');
     blatt.innerHTML = `${rechnungsblattHtml(blattR)}
       <button type="button" class="blatt-notiz ${f.notiz ? 'hat' : ''}" data-zone="notiz">${f.notiz ? `✏️ ${esc(f.notiz)}` : '＋ Notiz oder Schlusstext (optional)'}</button>`;
-    // Geschäftsfeld wie in der Buchhaltung, aber zum Antippen wie die Positionen – „＋“ legt ein neues an
+    // Geschäftsfeld wie in der Buchhaltung, aber zum Antippen wie die Positionen – „＋“ legt ein neues an,
+    // den ausgewählten Knopf nochmal antippen (✏️) = bearbeiten/löschen. Eigene Zeile über dem Briefkopf, damit der Kunde rechts bleibt.
     if (!alsAngebot) {
       const aktiv = gfId(f.geschaeft) || '';
       const felder = gewerbeAktiv() ? [['', geschaeftLabel(null)], ...geschaeftsfelder().map((g) => [g.id, g.kurz])] : [];
-      $('.blatt-kopf > div', blatt)?.insertAdjacentHTML('afterbegin', `<div class="gf-chips" role="group" aria-label="Welches Geschäft stellt die Rechnung?">
-        ${felder.map(([id, kurz]) => `<button type="button" class="ein-chip gf-chip ${id === aktiv ? 'an' : ''}" data-gf="${esc(id)}" aria-pressed="${id === aktiv}">${esc(kurz)}</button>`).join('')}
+      $('.blatt-kopf', blatt)?.insertAdjacentHTML('beforebegin', `<div class="gf-chips" role="group" aria-label="Welches Geschäft stellt die Rechnung?">
+        ${felder.map(([id, kurz]) => `<button type="button" class="ein-chip gf-chip ${id === aktiv ? 'an' : ''}" data-gf="${esc(id)}" aria-pressed="${id === aktiv}"
+          title="${id === aktiv ? 'Nochmal antippen: bearbeiten oder löschen' : 'Auswählen'}">${esc(kurz)}${id === aktiv ? ' <span class="gf-stift" aria-label="bearbeiten">✏️</span>' : ''}</button>`).join('')}
         <button type="button" class="ein-chip neu gf-chip" data-gf-neu title="Neues Geschäftsfeld anlegen, z. B. Gerätevermietung">＋${felder.length ? '' : ' Geschäftsfeld'}</button></div>`);
-      $$('[data-gf]', blatt).forEach((b) => b.onclick = (e) => { e.stopPropagation(); f.geschaeft = b.dataset.gf || null; f.manuell.geschaeft = true; renderVorschau(); });
-      $('[data-gf-neu]', blatt).onclick = (e) => { e.stopPropagation(); neuesGeschaeftsfeldDialog(); };
+      $$('[data-gf]', blatt).forEach((b) => b.onclick = (e) => {
+        e.stopPropagation();
+        if ((b.dataset.gf || '') === aktiv) return geschaeftsfeldDialog(aktiv);
+        f.geschaeft = b.dataset.gf || null; f.manuell.geschaeft = true; renderVorschau();
+      });
+      $('[data-gf-neu]', blatt).onclick = (e) => { e.stopPropagation(); geschaeftsfeldDialog(); };
     }
     // „＋“ unter der letzten Position: neue Zeile direkt auf dem Blatt
     $('.tabelle tbody', blatt)?.insertAdjacentHTML('beforeend', '<tr class="pos-plus"><td colspan="6"><button type="button" class="pos-plus-knopf" data-pos-plus>＋ Position hinzufügen</button></td></tr>');

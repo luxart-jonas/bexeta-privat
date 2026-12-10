@@ -1203,3 +1203,5 @@ label.erkannt-check { background: #f1fbf4; border-radius: 8px; padding: 6px 8px;
 .gf-chips .ein-chip { font-size: .85rem; padding: 4px 12px; }
 .gf-zeile { align-items: end; }
 @media print { .gf-chips { display: none !important; } }
+.gf-chip .gf-stift { font-size: .75em; margin-left: 4px; opacity: .9; }
+.fuss .gf-loeschen { margin-right: auto; color: #b3261e; }
