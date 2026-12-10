@@ -130,6 +130,7 @@ async function ladeStammdaten() {
   [state.profil, state.kunden, state.projekte, state.leistungen, state.einheiten, state.lizenz, state.modus] = await Promise.all([db.holeProfil(), db.alle('kunden'), db.alle('projekte'), db.alle('leistungen'), db.holeEinheiten(), db.hole('meta', 'lizenz'), modusHole()]);
   state.leistungen.sort((a, b) => a.name.localeCompare(b.name, 'de'));
   state.kunden.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  state.hatKalender = (await db.alle('zeiteintraege')).length > 0;
   state.projekte.sort((a, b) => a.name.localeCompare(b.name, 'de'));
   kaufKnopf();
 }
@@ -212,7 +213,9 @@ const hat = (id) => taetigkeiten().includes(id);
 const nurT = (id) => taetigkeiten().length === 1 && taetigkeiten()[0] === id;
 const nutztKalender = () => hat('zeit') || hat('miete');
 const positionenName = () => (nurT('waren') ? 'Produkte' : nurT('miete') ? 'Mietartikel' : nurT('projekt') ? 'Leistungen' : 'Positionen');
-const startseite = () => state.profil.startseite || (nutztKalender() ? 'zeit' : 'rechnungen');
+const startseite = () => state.profil.startseite
+  // Ohne gewählte Tätigkeit (Vollversion): Kalender nur, wenn er schon benutzt wird
+  || (!state.profil.taetigkeiten?.length && !istTest() ? (state.hatKalender ? 'zeit' : 'rechnungen') : nutztKalender() ? 'zeit' : 'rechnungen');
 function navAnpassen() {
   const span = $('.tabs a[data-tab="positionen"] span:last-child');
   if (span) span.textContent = positionenName();
@@ -829,7 +832,9 @@ const einrichtungSchritte = () => (einrichtungKontext
   : EINRICHTUNG.filter((s) => (['schreiben', 'vorlage', 'tage', 'abrechnen'].includes(s.id) ? nutztKalender() : s.id === 'mengen' ? !nutztKalender() : true))
     .filter((s) => istTest() || !NUR_DEMO.includes(s.id))
     // Vollversion: Rechnungsvorlagen kommen erst später (eigener Assistent unter „Rechnungsvorlagen“) – nach den Positionen geht es direkt zur Rechnung
-    .filter((s) => istTest() || s.id !== 'vorlage'));
+    .filter((s) => istTest() || s.id !== 'vorlage')
+    // Vollversion: keine Tätigkeits-Abfrage – was jemand abrechnet, ergibt sich aus Positionen und Kalender (änderbar im Profil)
+    .filter((s) => istTest() || s.id !== 'taetigkeit'));
 /** Texte der Einrichtung in der Vollversion – echte Daten, die grauen Angaben sind nur Beispiele. */
 const VOLL_TEXT = {
   logo: 'Lade jetzt dein Logo hoch. Es erscheint auf jeder E-Rechnung. Ohne Logo geht es auch – dann einfach weiter.',
