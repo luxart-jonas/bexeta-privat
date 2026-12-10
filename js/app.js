@@ -56,18 +56,46 @@ function schriftAuf(farbe) {
 /** Absender einer Rechnung je Geschäftsfeld: gewerbliche Vorlagen tragen den zweiten Namen im Kopf, sonst alles gleich. */
 function absenderFuer(geschaeft) {
   const p = state.profil;
-  if (geschaeft !== 'gewerbe' || !p.nameGewerbe?.trim()) return { ...p };
-  return { ...p, name: p.nameGewerbe.trim(), kontoinhaber: p.kontoinhaber || p.name };   // Konto lautet weiter auf den eigenen Namen
+  const gf = geschaeftsfeld(geschaeft);
+  if (!gf) return { ...p };
+  return { ...p, name: gf.name, kontoinhaber: p.kontoinhaber || p.name };   // Konto lautet weiter auf den eigenen Namen
 }
-const gewerbeAktiv = () => !!state.profil?.nameGewerbe?.trim();
-/** Kurzname eines Geschäftsfelds für Auswahlmenüs (wie in der Buchhaltung, z. B. „Kameramann“ / „Gerätevermietung“). */
-const geschaeftLabel = (g) => (g === 'gewerbe' ? state.profil?.labelGewerbe?.trim() || 'Gewerblich' : state.profil?.labelHaupt?.trim() || 'Hauptgeschäft');
-/** Feldgruppe „Zweites Geschäftsfeld“ (Einrichtung und Profil). */
-const geschaeftsfelderHtml = (p, offen) => `<details class="mehr ein-gf" ${offen || p.nameGewerbe ? 'open' : ''}><summary>Zwei Geschäftsfelder? <span class="hinweis">(optional, z. B. Kameramann + gewerbliche Gerätevermietung)</span></summary>
-    <p class="hinweis">Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt. Beim Schreiben wählst du dann oben auf dem Blatt, welches Geschäft die Rechnung stellt.</p>
-    <div class="reihe">${feld('labelHaupt', 'Kurzname Hauptgeschäft', p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"')}${feld('labelGewerbe', 'Kurzname zweites Geschäft', p.labelGewerbe || '', 'placeholder="z. B. Gerätevermietung" autocomplete="off"')}</div>
-    ${feld('nameGewerbe', 'Name im Rechnungskopf (zweites Geschäft, gewerblich)', p.nameGewerbe || '', 'placeholder="z. B. Gerätevermietung · Max Muster" autocomplete="off"')}
+/** Weitere Geschäftsfelder neben dem Hauptgeschäft: [{ id, kurz, name }] – früher genau eins (nameGewerbe, id 'gewerbe'). */
+function geschaeftsfelder(p = state.profil || {}) {
+  if (Array.isArray(p.geschaeftsfelder)) return p.geschaeftsfelder.filter((g) => g?.id && g.name?.trim());
+  return p.nameGewerbe?.trim() ? [{ id: 'gewerbe', kurz: p.labelGewerbe?.trim() || 'Gewerblich', name: p.nameGewerbe.trim() }] : [];
+}
+const geschaeftsfeld = (id) => (id ? geschaeftsfelder().find((g) => g.id === id) || null : null);
+/** Nur gültige Geschäftsfeld-IDs speichern (sonst Hauptgeschäft = null). */
+const gfId = (id) => (geschaeftsfeld(id) ? id : null);
+const gewerbeAktiv = () => geschaeftsfelder().length > 0;
+/** Kurzname eines Geschäftsfelds (wie in der Buchhaltung, z. B. „Kameramann“ / „Gerätevermietung“). */
+const geschaeftLabel = (g) => geschaeftsfeld(g)?.kurz || state.profil?.labelHaupt?.trim() || 'Hauptgeschäft';
+/** Auswahl-Optionen [wert, text] für Vorlagen und Sprechblase. */
+const geschaeftOptionen = () => [['', `${geschaeftLabel(null)} (${state.profil?.name || 'Name aus dem Profil'})`], ...geschaeftsfelder().map((g) => [g.id, `${g.kurz} (${g.name})`])];
+const neueGfId = () => 'gf-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+/** Feldgruppe „Geschäftsfelder“ (Einrichtung und Profil): Hauptgeschäft + Liste, eine leere Zeile für ein neues. */
+const geschaeftsfelderHtml = (p, offen) => {
+  const liste = [...geschaeftsfelder(p), { id: '', kurz: '', name: '' }];
+  return `<details class="mehr ein-gf" ${offen || geschaeftsfelder(p).length ? 'open' : ''}><summary>Mehrere Geschäftsfelder? <span class="hinweis">(optional, z. B. Kameramann + gewerbliche Gerätevermietung)</span></summary>
+    <p class="hinweis">Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt. Beim Schreiben tippst du oben auf dem Blatt an, welches Geschäft die Rechnung stellt.</p>
+    ${feld('labelHaupt', `Kurzname Hauptgeschäft <span class="hinweis">(Kopf: ${esc(p.name || 'dein Name')})</span>`, p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"')}
+    ${liste.map((g, i) => `<div class="reihe gf-zeile"><input type="hidden" name="gf-id-${i}" value="${esc(g.id)}">
+      ${feld(`gf-kurz-${i}`, g.id ? 'Kurzname' : 'Neues Geschäftsfeld – Kurzname', g.kurz, 'placeholder="z. B. Gerätevermietung" autocomplete="off"')}
+      ${feld(`gf-name-${i}`, 'Name im Rechnungskopf', g.name, `placeholder="z. B. Gerätevermietung · ${esc(p.name || 'Max Muster')}" autocomplete="off"`)}</div>`).join('')}
+    <p class="hinweis">Feld leeren = Geschäftsfeld entfernen. Neue legst du auch direkt auf der Rechnung mit „＋“ an.</p>
   </details>`;
+};
+/** Liest die Feldgruppe aus Formulardaten: { labelHaupt, geschaeftsfelder }. */
+function geschaeftsfelderAusForm(d) {
+  const liste = [];
+  for (let i = 0; `gf-kurz-${i}` in d; i++) {
+    const kurz = String(d[`gf-kurz-${i}`] || '').trim(); const name = String(d[`gf-name-${i}`] || '').trim();
+    if (kurz || name) liste.push({ id: d[`gf-id-${i}`] || neueGfId(), kurz: kurz || name, name: name || kurz });
+  }
+  return { labelHaupt: String(d.labelHaupt || '').trim(), geschaeftsfelder: liste };
+}
+const ohneGfFelder = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !/^gf-(id|kurz|name)-\d+$/.test(k)));
 const farbVars = (farbe) => `--f:${esc(farbe || '#888')};--fs:${schriftAuf(farbe || '#888')}`;
 
 function toast(text) {
@@ -894,7 +922,7 @@ function vorlageKopplungHtml(v) {
   const andere = state.projekte.filter((x) => !x.archiviert && x.id !== v?.id);
   const zu = andere.find((x) => x.gekoppeltMit && x.gekoppeltMit === v?.id);
   const wert = v?.gekoppeltMit && projekt(v.gekoppeltMit) ? `nach:${v.gekoppeltMit}` : zu ? `zu:${zu.id}` : '';
-  const offen = !!wert || v?.geschaeft === 'gewerbe';
+  const offen = !!wert || !!gfId(v?.geschaeft);
   return `<details class="mehr ein-kopplung" ${offen ? 'open' : ''}><summary>🔗 Zweite Rechnung koppeln${gewerbeAktiv() ? ' & Geschäftsfeld' : ''} <span class="hinweis">(optional)</span></summary>
     <p class="hinweis" style="margin-top:4px">Rechnest du zu dieser Arbeit immer noch etwas getrennt ab – z. B. <strong>Editor → Schnittplatz</strong> oder <strong>Kameramann → Kamera-Equipment</strong>?
       Dann macht Bexeta nach der ersten Rechnung direkt die zweite fertig – mit denselben Tagen. Aus einer gekoppelten Vorlage werden so immer zwei Rechnungen.</p>
@@ -902,7 +930,7 @@ function vorlageKopplungHtml(v) {
       ...andere.map((x) => [`nach:${x.id}`, `Danach zweite Rechnung: „${x.name}“`]),
       ...andere.filter((x) => !x.gekoppeltMit || x.gekoppeltMit === v?.id).map((x) => [`zu:${x.id}`, `Ist die zweite Rechnung zu „${x.name}“`])], wert)
       : `<p class="hinweis"><strong>So geht’s:</strong> ${einrichtungKontext ? 'Speichere diese Vorlage und leg danach' : 'Unten „Speichern + weitere Vorlage“ antippen und'} die zweite Vorlage an (z. B. „Schnittplatz“) – dort kannst du sie dann mit dieser koppeln.</p>`}
-    ${gewerbeAktiv() ? auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', [['', `${geschaeftLabel(null)} (${state.profil.name || ''})`], ['gewerbe', `${geschaeftLabel('gewerbe')} (${state.profil.nameGewerbe})`]], v?.geschaeft || '') : ''}
+    ${gewerbeAktiv() ? auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', geschaeftOptionen(), gfId(v?.geschaeft) || '') : ''}
   </details>`;
 }
 /** Kunden, die die Einrichtung aus hochgeladenen Rechnungen übernommen hat (und die es noch gibt). */
@@ -1611,7 +1639,7 @@ async function starteEinrichtung(schritt = 0) {
     if (s.id === 'adresse') {
       if (!t('name') || !t('strasse') || !t('plz') || !t('ort')) return fehler(leer);
       await speichern({ name: t('name'), strasse: t('strasse'), plz: t('plz'), ort: t('ort'), email: t('email'), telefon: t('telefon'), land: state.profil.land || 'DE',
-        ...(form.nameGewerbe ? { nameGewerbe: t('nameGewerbe'), labelHaupt: t('labelHaupt'), labelGewerbe: t('labelGewerbe') } : {}) });
+        ...(form.labelHaupt ? geschaeftsfelderAusForm(Object.fromEntries(new FormData(form))) : {}) });
     }
     if (s.id === 'steuer') {
       if (!t('steuernummer') && !t('ustId')) return fehler(voll ? 'Bitte gib die Steuernummer oder die USt-IdNr. an.' : ton('Eins von beiden brauchen wir – sonst meckert das Finanzamt. 🧐 Oder nimm das Muster.', 'Bitte gib die Steuernummer oder die USt-IdNr. an – oder übernimm für den Test das Muster.'));
@@ -1683,7 +1711,7 @@ async function starteEinrichtung(schritt = 0) {
       const v = await db.speichere('projekte', { ...alt, name: t('name'), kundeId: (einrichtungKontext ? d.kunde : ids.kunde) || null, leistungId: l.id,
         abrechnung: stunde ? 'stunde' : 'tag', [stunde ? 'stundensatz' : 'tagessatz']: l.einzelpreis, extras, ...(arbeitszeit ? { arbeitszeit } : {}),
         gekoppeltMit: kopplung.startsWith('nach:') ? kopplung.slice(5) : null,
-        ...(form.geschaeft ? { geschaeft: d.geschaeft === 'gewerbe' ? 'gewerbe' : null } : {}) });
+        ...(form.geschaeft ? { geschaeft: gfId(d.geschaeft) } : {}) });
       // „ist die zweite Rechnung zu X“: X bekommt die Kopplung; alte Rückverweise auf diese Vorlage fallen weg
       for (const x of state.projekte.filter((x) => x.id !== v.id)) {
         const soll = kopplung === `zu:${x.id}` ? v.id : x.gekoppeltMit === v.id ? null : x.gekoppeltMit;
@@ -2699,11 +2727,11 @@ function projektDialog(p, danach, ctx = {}) {
     ${(() => {
       const andere = state.projekte.filter((x) => x.id !== p.id && (!x.archiviert || x.id === p.gekoppeltMit));
       const gfLabel = (x) => geschaeftLabel(x.geschaeft);
-      return `<details class="mehr" ${p.gekoppeltMit || p.geschaeft === 'gewerbe' ? 'open' : ''}><summary>🔗 Zweite Rechnung koppeln & Geschäftsfeld <span class="hinweis">(optional)</span></summary>
+      return `<details class="mehr" ${p.gekoppeltMit || gfId(p.geschaeft) ? 'open' : ''}><summary>🔗 Zweite Rechnung koppeln & Geschäftsfeld <span class="hinweis">(optional)</span></summary>
       ${auswahl('gekoppeltMit', 'Zweite Rechnung koppeln', [['', '— keine —'], ...andere.map((x) => [x.id, `${x.name} (${gfLabel(x)})`])], p.gekoppeltMit || '')}
       <p class="hinweis" style="margin-top:-4px">Rechnest du diese Vorlage ab, macht Bexeta direkt danach die zweite Rechnung aus der gekoppelten Vorlage fertig – mit denselben Tagen (z. B. Editor → Schnittplatz, Kameramann → Kamera-Equipment). Hat sie keinen eigenen Kunden, bekommt sie den Kunden der ersten Rechnung.${andere.length ? '' : ' <strong>Leg dafür zuerst die zweite Vorlage an</strong> (z. B. „Schnittplatz“).'}</p>
-      ${auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', [['', `${geschaeftLabel(null)} (${state.profil.name || 'Name aus dem Profil'})`], ['gewerbe', `${geschaeftLabel('gewerbe')} (${state.profil.nameGewerbe || 'zweiter Name – im Profil eintragen'})`]], p.geschaeft || '')}
-      ${gewerbeAktiv() ? '' : '<p class="hinweis" style="margin-top:-4px">Den Namen für das gewerbliche Geschäftsfeld trägst du unter <a class="link" href="#profil">Profil</a> → „Zweites Geschäftsfeld“ ein.</p>'}
+      ${auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', geschaeftOptionen(), gfId(p.geschaeft) || '')}
+      ${gewerbeAktiv() ? '' : '<p class="hinweis" style="margin-top:-4px">Weitere Geschäftsfelder legst du auf der Rechnung mit „＋“ oder unter <a class="link" href="#profil">Profil</a> → „Mehrere Geschäftsfelder“ an.</p>'}
     </details>`;
     })()}
     <details class="mehr"><summary>Farbe & Weiteres</summary>
@@ -2781,7 +2809,7 @@ function projektDialog(p, danach, ctx = {}) {
         arbeitszeit: d.start ? { start: d.start, ende: d.ende, pauseMin: num(d.pauseMin) } : p.arbeitszeit,
         extras: extras.filter((po) => po.bezeichnung.trim() || num(po.einzelpreis)).map((po) => ({ ...po, bezeichnung: po.bezeichnung.trim(), einzelpreis: num(po.einzelpreis), kategorie: kategorieVon(po) })),
         abrechenbar: form.abrechenbar.checked, archiviert: !!form.archiviert?.checked,
-        gekoppeltMit: d.gekoppeltMit && d.gekoppeltMit !== p.id ? d.gekoppeltMit : null, geschaeft: d.geschaeft === 'gewerbe' ? 'gewerbe' : null });
+        gekoppeltMit: d.gekoppeltMit && d.gekoppeltMit !== p.id ? d.gekoppeltMit : null, geschaeft: gfId(d.geschaeft) });
       await ladeStammdaten();
       if (datum) {
         // ersten Arbeitstag gleich mit eintragen
@@ -3811,7 +3839,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     if (!f.positionen.length) f.positionen.push(leerePosition());
     const daten = f.gewaehlt.map((z) => z.datum).sort();
     f.leistungstage = daten.length || !kopplung ? tageListe(daten) : kopplung.leistungstage;
-    if (!f.manuell.geschaeft && f.gewaehlt.length) f.geschaeft = f.gewaehlt.some((z) => projekt(z.projektId)?.geschaeft === 'gewerbe') ? 'gewerbe' : null;
+    if (!f.manuell.geschaeft && f.gewaehlt.length) f.geschaeft = f.gewaehlt.map((z) => gfId(projekt(z.projektId)?.geschaeft)).find(Boolean) || null;
     if (!f.manuell.leistungsmonat) {
       f.leistungsmonat = daten[0]?.slice(0, 7) || f.leistungsmonat || f.datum.slice(0, 7);
       f.leistungsmonatBis = daten.length && daten.at(-1).slice(0, 7) !== daten[0].slice(0, 7) ? daten.at(-1).slice(0, 7) : '';
@@ -3835,7 +3863,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
       ...(ausAngebot || abschlagVon ? { angebotId: ausAngebot?.id || abschlagVon.angebotId } : {}),
       ausweis35a: !alsAngebot && (f.ausweis35a ?? (!k.ustId && ['inland', 'kleinunternehmer'].includes(f.steuerart) && pos.some((p) => kategorieVon(p) === 'arbeit'))),
       nummer: (f.nummer || f.nummerAuto).trim(), nummerManuell: !!f.nummer.trim(), datum: f.datum, kundeId: k.id, kunde: { ...k }, absender: absenderFuer(f.geschaeft), steuerart: f.steuerart,
-      ...(f.geschaeft === 'gewerbe' && gewerbeAktiv() ? { geschaeft: 'gewerbe' } : {}),
+      ...(gfId(f.geschaeft) ? { geschaeft: f.geschaeft } : {}),
       ...(kopplung ? { gekoppeltId: kopplung.vonId, gekoppeltNummer: kopplung.vonNummer } : {}),
       positionen: pos.map(({ ids, kurz, key, haupt, ...p }) => ({ ...p, kategorie: kategorieVon(p), beschreibung: p.beschreibung.trim(), menge: num(p.menge), einzelpreis: num(p.einzelpreis), mwstSatz: mitMwst ? Number(p.mwstSatz) : 0 })).sort(katSort),
       leistungsmonat: f.leistungsmonat, leistungsmonatBis: f.leistungsmonatBis && f.leistungsmonatBis !== f.leistungsmonat ? f.leistungsmonatBis : '',
@@ -3852,7 +3880,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     const fehler = pruefe(f.steuerart, state.profil, r.kunde);
     if (!r.positionen.length) fehler.push('Noch keine Position eingetragen.');
     if (r.positionen.some((p) => !p.beschreibung)) fehler.push('Eine Position hat keine Beschreibung.');
-    if (gewerbeAktiv() && new Set(f.gewaehlt.map((z) => projekt(z.projektId)?.geschaeft === 'gewerbe')).size > 1) fehler.push('Gewerbliche und nicht gewerbliche Arbeitstage sind gemischt – bitte getrennt abrechnen (unten Tage abwählen).');
+    if (gewerbeAktiv() && new Set(f.gewaehlt.map((z) => gfId(projekt(z.projektId)?.geschaeft) || '')).size > 1) fehler.push('Arbeitstage aus verschiedenen Geschäftsfeldern sind gemischt – bitte getrennt abrechnen (unten Tage abwählen).');
     if (r.positionen.some((p) => !p.einzelpreis)) fehler.push('Eine Position hat keinen Preis.');
     if (!alsAngebot && !r.leistungsmonat) fehler.push('Leistungsmonat fehlt (Pflichtangabe Leistungszeitpunkt).');
     if (alsAngebot && !(num(f.gueltigTage) >= 1)) fehler.push('Bitte angeben, wie viele Tage das Angebot gilt.');
@@ -3873,25 +3901,26 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     else { p.einzelpreis = String(x); delete p.bruttoPreis; }
   };
 
-  /** Zwei Geschäftsfelder direkt beim Schreiben anlegen/ändern (sonst im Profil). */
-  function geschaeftsfelderDialog() {
+  /** „＋“: neues Geschäftsfeld direkt beim Schreiben anlegen – danach ist es ausgewählt. */
+  function neuesGeschaeftsfeldDialog() {
     const p = state.profil;
-    const war = gewerbeAktiv();
-    oeffneDialog(`<h2>Zwei Geschäftsfelder</h2>
-      <p class="hinweis">Wie in der Buchhaltung: Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt. Oben auf dem Blatt wählst du dann, welches Geschäft die Rechnung stellt.</p>
-      ${feld('labelHaupt', 'Kurzname Hauptgeschäft', p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"')}
-      <p class="hinweis" style="margin-top:-6px">Kopfzeile: <strong>${esc(p.name || '')}</strong> (aus deinem Profil)</p>
-      ${feld('labelGewerbe', 'Kurzname zweites Geschäft *', p.labelGewerbe || '', 'placeholder="z. B. Gerätevermietung" autocomplete="off" required')}
-      ${feld('nameGewerbe', 'Name im Rechnungskopf (zweites Geschäft) *', p.nameGewerbe || '', `placeholder="z. B. Gerätevermietung · ${esc(p.name || 'Max Muster')}" autocomplete="off" required`)}
-      <div class="fuss"><button type="submit" value="abbrechen" formnovalidate>Abbrechen</button><button type="submit" class="primaer">Speichern</button></div>`, {
+    const erstes = !gewerbeAktiv();
+    oeffneDialog(`<h2>Neues Geschäftsfeld</h2>
+      <p class="hinweis">Adresse, Steuernummer, Bank und Rechnungsnummern bleiben gleich – nur der Name oben auf der Rechnung wechselt.</p>
+      ${feld('kurz', 'Kurzname *', '', 'placeholder="z. B. Gerätevermietung" autocomplete="off" required')}
+      ${feld('name', 'Name oben auf der Rechnung *', '', `placeholder="z. B. Gerätevermietung · ${esc(p.name || 'Max Muster')}" autocomplete="off" required`)}
+      ${erstes ? `${feld('labelHaupt', `Und wie heißt dein Hauptgeschäft? <span class="hinweis">(Kopf: ${esc(p.name || '')})</span>`, p.labelHaupt || '', 'placeholder="z. B. Kameramann" autocomplete="off"')}` : ''}
+      <div class="fuss"><button type="submit" value="abbrechen" formnovalidate>Abbrechen</button><button type="submit" class="primaer">Anlegen</button></div>`, {
       onSubmit: async (d) => {
-        const w = (k) => String(d[k] || '').trim();
-        if (!w('labelGewerbe') || !w('nameGewerbe')) { toast('Bitte Kurzname und Namen für das zweite Geschäft eintragen.'); return false; }
-        const neu = { ...(await db.holeProfil()), labelHaupt: w('labelHaupt'), labelGewerbe: w('labelGewerbe'), nameGewerbe: w('nameGewerbe') };
+        const kurz = String(d.kurz || '').trim(); const name = String(d.name || '').trim();
+        if (!kurz || !name) { toast('Bitte Kurzname und Namen für die Rechnung eintragen.'); return false; }
+        const alt = await db.holeProfil();
+        const gf = { id: neueGfId(), kurz, name };
+        const neu = { ...alt, geschaeftsfelder: [...geschaeftsfelder(alt), gf], ...(erstes && String(d.labelHaupt || '').trim() ? { labelHaupt: String(d.labelHaupt).trim() } : {}) };
         await db.speichereProfil(neu);
         state.profil = neu;
-        if (!war) { f.geschaeft = 'gewerbe'; f.manuell.geschaeft = true; }
-        toast(war ? 'Geschäftsfelder gespeichert ✓' : `Angelegt ✓ Oben auf der Rechnung wählst du jetzt zwischen ${geschaeftLabel(null)} und ${geschaeftLabel('gewerbe')}.`);
+        f.geschaeft = gf.id; f.manuell.geschaeft = true;
+        toast(`„${kurz}“ angelegt ✓ – ab jetzt einfach antippen.`);
         renderVorschau();
       },
     });
@@ -3917,21 +3946,15 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     const blatt = $('#blatt');
     blatt.innerHTML = `${rechnungsblattHtml(blattR)}
       <button type="button" class="blatt-notiz ${f.notiz ? 'hat' : ''}" data-zone="notiz">${f.notiz ? `✏️ ${esc(f.notiz)}` : '＋ Notiz oder Schlusstext (optional)'}</button>`;
-    // Geschäftsfeld wie in der Buchhaltung: Auswahl direkt über dem Absender – noch keins angelegt? Dann gleich hier anlegen
+    // Geschäftsfeld wie in der Buchhaltung, aber zum Antippen wie die Positionen – „＋“ legt ein neues an
     if (!alsAngebot) {
-      const kopfLinks = $('.blatt-kopf > div', blatt);
-      if (gewerbeAktiv()) {
-        kopfLinks?.insertAdjacentHTML('afterbegin', `<select class="blatt-geschaeft" aria-label="Welches Geschäft stellt die Rechnung?" title="Welches Geschäft stellt die Rechnung?">
-          <option value="">${esc(geschaeftLabel(null))}</option><option value="gewerbe" ${f.geschaeft === 'gewerbe' ? 'selected' : ''}>${esc(geschaeftLabel('gewerbe'))}</option>
-          <option value="__bearbeiten__">✏️ Geschäftsfelder bearbeiten …</option></select>`);
-        const gs = $('.blatt-geschaeft', blatt);
-        gs.onclick = (e) => e.stopPropagation();
-        gs.onchange = () => { if (gs.value === '__bearbeiten__') { gs.value = f.geschaeft || ''; return geschaeftsfelderDialog(); } f.geschaeft = gs.value || null; f.manuell.geschaeft = true; renderVorschau(); };
-      } else {
-        kopfLinks?.insertAdjacentHTML('afterbegin', '<button type="button" class="blatt-geschaeft blatt-geschaeft-neu" title="Zweites Geschäftsfeld anlegen, z. B. Kameramann + Gerätevermietung">＋ Geschäftsfeld (z. B. Gerätevermietung)</button>');
-        const gb = $('.blatt-geschaeft-neu', blatt);
-        gb.onclick = (e) => { e.stopPropagation(); geschaeftsfelderDialog(); };
-      }
+      const aktiv = gfId(f.geschaeft) || '';
+      const felder = gewerbeAktiv() ? [['', geschaeftLabel(null)], ...geschaeftsfelder().map((g) => [g.id, g.kurz])] : [];
+      $('.blatt-kopf > div', blatt)?.insertAdjacentHTML('afterbegin', `<div class="gf-chips" role="group" aria-label="Welches Geschäft stellt die Rechnung?">
+        ${felder.map(([id, kurz]) => `<button type="button" class="ein-chip gf-chip ${id === aktiv ? 'an' : ''}" data-gf="${esc(id)}" aria-pressed="${id === aktiv}">${esc(kurz)}</button>`).join('')}
+        <button type="button" class="ein-chip neu gf-chip" data-gf-neu title="Neues Geschäftsfeld anlegen, z. B. Gerätevermietung">＋${felder.length ? '' : ' Geschäftsfeld'}</button></div>`);
+      $$('[data-gf]', blatt).forEach((b) => b.onclick = (e) => { e.stopPropagation(); f.geschaeft = b.dataset.gf || null; f.manuell.geschaeft = true; renderVorschau(); });
+      $('[data-gf-neu]', blatt).onclick = (e) => { e.stopPropagation(); neuesGeschaeftsfeldDialog(); };
     }
     // „＋“ unter der letzten Position: neue Zeile direkt auf dem Blatt
     $('.tabelle tbody', blatt)?.insertAdjacentHTML('beforeend', '<tr class="pos-plus"><td colspan="6"><button type="button" class="pos-plus-knopf" data-pos-plus>＋ Position hinzufügen</button></td></tr>');
@@ -4005,7 +4028,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
       html = `<div class="ein-pop-kopf">${alsAngebot ? 'Angebotsnummer' : 'Rechnungsnummer'}</div>
         <input class="ein-pop-text" data-k="nummer" value="${esc(f.nummer || f.nummerAuto)}" aria-label="Nummer" autocomplete="off">
         <p class="hinweis">Normalerweise so lassen – die Nummer vergibt Bexeta automatisch und lückenlos.${alsAngebot ? '' : ' Ändern nur, wenn du eine extern geschriebene Rechnung nachträgst.'}</p>
-        ${gewerbeAktiv() ? `<label>Geschäftsfeld<select data-k="geschaeft"><option value="">${esc(geschaeftLabel(null))} – ${esc(state.profil.name)}</option><option value="gewerbe" ${f.geschaeft === 'gewerbe' ? 'selected' : ''}>${esc(geschaeftLabel('gewerbe'))} – ${esc(state.profil.nameGewerbe)}</option></select></label>` : ''}${fuss()}`;
+        ${gewerbeAktiv() ? `<label>Geschäftsfeld<select data-k="geschaeft">${geschaeftOptionen().map(([w, t]) => `<option value="${esc(w)}" ${w === (gfId(f.geschaeft) || '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : ''}${fuss()}`;
     } else if (was.art === 'meta') {
       html = `<div class="ein-pop-kopf">Daten ${alsAngebot ? 'zum Angebot' : 'zur Rechnung'}</div>
         <div class="pop-felder">
@@ -4783,7 +4806,7 @@ async function zeigeProfil() {
   $('#profil').onsubmit = async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
-    const neu = { ...p, ...Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])),
+    const neu = { ...p, ...ohneGfFelder(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]))), ...geschaeftsfelderAusForm(d),
       kleinunternehmer: e.target.kleinunternehmer.checked, zahlungszielTage: num(d.zahlungszielTage),
       logo, ustId: d.ustId.replace(/\s/g, '').toUpperCase(), iban: d.iban.replace(/\s/g, '').toUpperCase().replace(/(.{4})/g, '$1 ').trim() };
     if (!neu.name || !neu.strasse || !neu.plz || !neu.ort) return toast('Bitte Name und Adresse ausfüllen.');

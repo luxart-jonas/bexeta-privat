@@ -1198,3 +1198,8 @@ label.erkannt-check { background: #f1fbf4; border-radius: 8px; padding: 6px 8px;
 @media print { .blatt-geschaeft, tr.pos-plus { display: none !important; } }
 .blatt-geschaeft-neu { font-weight: 500; opacity: .8; }
 .blatt-geschaeft-neu:hover, .blatt-geschaeft-neu:focus-visible { opacity: 1; }
+/* Geschäftsfelder zum Antippen (wie Positionen) */
+.gf-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.gf-chips .ein-chip { font-size: .85rem; padding: 4px 12px; }
+.gf-zeile { align-items: end; }
+@media print { .gf-chips { display: none !important; } }
