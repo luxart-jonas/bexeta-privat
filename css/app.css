@@ -44,7 +44,8 @@ main { padding: max(16px, env(safe-area-inset-top)) 16px calc(var(--tabhoehe) + 
   .tabs .brand { display: block; font-weight: 700; color: var(--tanne); font-size: 1.15rem; padding: 0 12px 16px; }
   .tabs a { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; height: 44px; padding: 0 12px; border-radius: 10px; font-size: .95rem; }
   .tabs a.aktiv { background: var(--tanne-hell); }
-  main { padding: 32px 32px 48px; }
+  /* width: im Raster würde „margin: auto“ den Inhalt auf seine eigene Breite schrumpfen lassen (Kalender gestaucht, solange er leer ist) */
+  main { padding: 32px 32px 48px; width: 100%; min-width: 0; }
 }
 
 .kopf { display: flex; align-items: center; justify-content: flex-start; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
@@ -1095,7 +1096,12 @@ body.demo:not(.willkommen) #jetzt-kaufen { display: block; }
 .checkup-pfeil.runter svg { transform: rotate(90deg); }
 .checkup-pfeil.runter.rein svg { animation: checkup-stoss-runter .9s ease-in-out infinite; }
 @keyframes checkup-stoss-runter { 0%,100% { transform: rotate(90deg) translateX(0); } 50% { transform: rotate(90deg) translateX(8px); } }
-.checkup-blase { position: fixed; z-index: 61; max-width: min(440px, calc(100vw - 24px)); background: #e0251b; color: #fff; border-radius: 10px; padding: 9px 13px; box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: .85rem; line-height: 1.4; transition: top .35s ease, left .35s ease; pointer-events: none; }
+.checkup-blase { position: fixed; z-index: 61; max-width: min(440px, calc(100vw - 24px)); background: #e0251b; color: #fff; border-radius: 10px; padding: 9px 13px; box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: .85rem; line-height: 1.4; transition: top .35s ease, left .35s ease; }
+.checkup-blase .checkup-schritt { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; opacity: .85; margin-bottom: 2px; color: #fff; }
+.checkup-knoepfe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 9px; }
+.checkup-knoepfe .checkup-weiter, .checkup-knoepfe .checkup-ok { background: #fff !important; color: #c01f16 !important; border: 0 !important; font-weight: 700; padding: 8px 14px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.18); cursor: pointer; }
+.checkup-knoepfe .checkup-weiter:hover, .checkup-knoepfe .checkup-ok:hover { background: #ffecea !important; }
+.checkup-knoepfe .checkup-zurueck { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.6); padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: .82rem; }
 .checkup-blase b { display: block; font-size: .95rem; }
 .checkup-blase span { display: block; opacity: .92; }
 .checkup-blase.warn { background: #9b1c14; }
@@ -1155,3 +1161,21 @@ dialog .fuss { background: #fff; }
 .ein-import-gruppe .check > span { overflow-wrap: anywhere; }
 .ein-import-nr > p { margin: 0 0 6px; }
 .ein-import-nr-feld { display: flex; flex-direction: column; gap: 2px; margin: 0 0 6px; max-width: 280px; }
+
+/* Rechnungsvorlagen als Karten (wie in der Buchhaltung) */
+.vorlagen-kopf { justify-content: space-between; align-items: flex-start; flex-wrap: nowrap; }
+.vorlagen-kopf .hinweis { max-width: 720px; }
+button.akzent { background: var(--akzent) !important; border-color: var(--akzent) !important; color: #fff !important; white-space: nowrap; }
+.vorlagen-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+.vorlage-karte { background: var(--karte); border: 1px solid var(--linie); border-top: 5px solid var(--f, var(--tanne)); border-radius: var(--radius); display: flex; flex-direction: column; box-shadow: 0 2px 10px rgba(0,0,0,.04); }
+.vorlage-haupt { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 4px; padding: 16px 18px 10px; flex: 1; border-radius: var(--radius) var(--radius) 0 0; }
+.vorlage-haupt:hover { background: rgba(0,0,0,.02); }
+.vorlage-haupt:focus-visible { outline: 2px solid var(--tanne); outline-offset: -2px; }
+.vorlage-name { font-weight: 700; font-size: 1.08rem; display: flex; align-items: center; gap: 8px; }
+.vorlage-name .punkt { width: 11px; height: 11px; flex: none; }
+.vorlage-unter { color: var(--grau, #5b6b69); font-size: .88rem; line-height: 1.35; }
+.vorlage-unter b { color: var(--text, #1c2b2a); }
+.vorlage-kopplung { color: #2456a6; font-weight: 600; }
+.vorlage-fuss { display: flex; align-items: center; gap: 12px; padding: 6px 18px 16px; flex-wrap: wrap; }
+.vorlage-offen { font-weight: 600; font-size: .88rem; }
+@media (max-width: 599px) { .vorlagen-kopf { flex-wrap: wrap; } }

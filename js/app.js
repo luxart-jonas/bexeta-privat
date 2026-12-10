@@ -870,6 +870,28 @@ async function assistentGespeichert(bereich) {
 const HANDY_TIPP = ton('<div class="ein-handy"><span aria-hidden="true">📱</span><span><strong>Auf dem Handy geht’s noch schneller:</strong> Bexeta einmal zum Home-Bildschirm hinzufügen – dann abends kurz den Tag antippen, fertig. Am Monatsende schreibt sich die Rechnung quasi von selbst.</span></div>',
   '<div class="ein-handy"><span aria-hidden="true">📱</span><span><strong>Tipp für das Smartphone:</strong> Füge Bexeta zum Home-Bildschirm hinzu. Dann trägst du Arbeitstage direkt vor Ort ein und erstellst die Rechnung am Monatsende mit wenigen Klicks.</span></div>');
 const plusChipsHtml = () => `<div class="ein-plus"><span class="hinweis">Noch was dazu?</span>${state.leistungen.map((l) => `<button type="button" class="ein-chip" data-plus="${l.id}">＋ ${esc(l.name)}</button>`).join('')}<button type="button" class="ein-chip neu" data-plus="">＋ Eigene Zeile</button></div>`;
+/**
+ * Kopplung im Assistenten (wie in der Buchhaltung): „Editor 🔗 + Schnittplatz“ – wer Editor abrechnet, bekommt direkt
+ * danach die zweite Rechnung „Schnittplatz“ mit denselben Tagen. Eine Auswahl für beide Richtungen:
+ * nach:ID = danach zweite Rechnung aus ID · zu:ID = diese Vorlage ist die zweite Rechnung zu ID.
+ */
+function vorlageKopplungHtml(v) {
+  const andere = state.projekte.filter((x) => !x.archiviert && x.id !== v?.id);
+  const zu = andere.find((x) => x.gekoppeltMit && x.gekoppeltMit === v?.id);
+  const wert = v?.gekoppeltMit && projekt(v.gekoppeltMit) ? `nach:${v.gekoppeltMit}` : zu ? `zu:${zu.id}` : '';
+  const offen = !!wert || v?.geschaeft === 'gewerbe';
+  return `<details class="mehr ein-kopplung" ${offen ? 'open' : ''}><summary>🔗 Zweite Rechnung koppeln${gewerbeAktiv() ? ' & Geschäftsfeld' : ''} <span class="hinweis">(optional)</span></summary>
+    <p class="hinweis" style="margin-top:4px">Rechnest du zu dieser Arbeit immer noch etwas getrennt ab – z. B. <strong>Editor → Schnittplatz</strong> oder <strong>Kameramann → Kamera-Equipment</strong>?
+      Dann macht Bexeta nach der ersten Rechnung direkt die zweite fertig – mit denselben Tagen. Aus einer gekoppelten Vorlage werden so immer zwei Rechnungen.</p>
+    ${andere.length ? auswahl('kopplung', 'Koppeln mit', [['', '— nicht koppeln —'],
+      ...andere.map((x) => [`nach:${x.id}`, `Danach zweite Rechnung: „${x.name}“`]),
+      ...andere.filter((x) => !x.gekoppeltMit || x.gekoppeltMit === v?.id).map((x) => [`zu:${x.id}`, `Ist die zweite Rechnung zu „${x.name}“`])], wert)
+      : `<p class="hinweis"><strong>So geht’s:</strong> ${einrichtungKontext ? 'Speichere diese Vorlage und leg danach' : 'Unten „Speichern + weitere Vorlage“ antippen und'} die zweite Vorlage an (z. B. „Schnittplatz“) – dort kannst du sie dann mit dieser koppeln.</p>`}
+    ${gewerbeAktiv() ? auswahl('geschaeft', 'Geschäftsfeld dieser Vorlage', [['', `Hauptgeschäft (${state.profil.name || ''})`], ['gewerbe', `Gewerblich (${state.profil.nameGewerbe})`]], v?.geschaeft || '') : ''}
+  </details>`;
+}
+/** Kunden, die die Einrichtung aus hochgeladenen Rechnungen übernommen hat (und die es noch gibt). */
+const kundenBestand = (ids) => (einrichtungKontext ? [] : (ids.importKunden || []).map((id) => state.kunden.find((k) => k.id === id)).filter(Boolean));
 /** Kategorie-Auswahl einer Positionszeile in der Einrichtung (leer = wird aus dem Namen geraten) */
 const katAuswahl = (name, wert, i) => `<select name="${name}" class="ein-kat" aria-label="Kategorie ${i + 1}" ${wert ? 'data-fest="1"' : ''}>${KATEGORIE_REIHE.map((k) => `<option value="${k}" ${k === (wert || 'arbeit') ? 'selected' : ''}>${KATEGORIEN[k]}</option>`).join('')}</select>`;
 /** ↑/↓ in der Sprechblase einer Position (verschieben innerhalb ihres Bereichs, z. B. Arbeitszeit). */
@@ -969,6 +991,7 @@ function rechnungImportVerdrahten(box, ids, IDS, neuZeichnen) {
         const gespeichert = await db.speichere('kunden', { angelegtAm: new Date().toISOString(), kundennummer: `K-${String(state.kunden.length + 1 + nKunden).padStart(4, '0')}`,
           name: k.name, strasse: k.strasse || '', plz: k.plz || '', ort: k.ort || '', email: k.email || '', land: k.land || 'DE', ...(k.ustId ? { ustId: k.ustId } : {}) });
         if (!neu.kunde && !ids.kunde) neu.kunde = gespeichert.id;
+        neu.importKunden = [...(neu.importKunden || []), gespeichert.id];   // Schritt „Kunde“ fragt dann nur noch nach weiteren
         nKunden++;
       }
       const posIds = [];
@@ -982,6 +1005,7 @@ function rechnungImportVerdrahten(box, ids, IDS, neuZeichnen) {
       }
       if (einheiten.length !== state.einheiten.length) await db.speichereEinheiten(einheiten);
       if (posIds.length) neu.positionen = [...new Set([...(neu.positionen || []), ...posIds])];
+      if (posIds.length) neu.importPositionen = [...new Set([...(neu.importPositionen || []), ...posIds])];
       await db.speichere('meta', neu, IDS);
       await ladeStammdaten();
       toast(['Daten übernommen', nKunden && `${nKunden} ${nKunden === 1 ? 'Kunde' : 'Kunden'}`, posIds.length && `${posIds.length} ${posIds.length === 1 ? 'Position' : 'Positionen'}`,
@@ -1014,6 +1038,7 @@ async function starteEinrichtung(schritt = 0) {
   let text = s.text;
   let inhalt = '';
   let fallback = false;        // fehlt etwas, geht es ohne Einrichtung in der App weiter
+  let titelFest = '', textFest = '';   // z. B. nach dem Import alter Rechnungen: „Möchtest du noch weitere …?“
   let kasse = null;            // Entwurf der ersten Rechnung (Kassensturz) – wird direkt auf dem Blatt bearbeitet
   let uebung = null;           // Zahltag (von Hand): Übungs-Rechnung direkt auf dem Blatt
   let kalender = null;         // Kalender-Schritt: { vorlagen, aktiv, tage: Map(datum → Set(vorlageId)) }
@@ -1057,16 +1082,29 @@ async function starteEinrichtung(schritt = 0) {
       <details class="mehr ein-nr-details"><summary>Lieber anders nummerieren? <span class="hinweis">(z. B. bisherige Nummern fortführen)</span></summary>
         ${nummernBlockHtml('rechnung', p)}${nummernBlockHtml('angebot', p)}</details>`;
   } else if (s.id === 'kunde') {
-    const k = state.kunden.find((x) => x.id === ids.kunde) || {};
-    inhalt = `${mfeld('name', 'Name / Firma', k.name, B.kunde.name)}
-      ${mfeld('strasse', 'Straße und Hausnummer', k.strasse, B.kunde.strasse)}
-      <div class="reihe">${mfeld('plz', 'PLZ', k.plz, B.kunde.plz, 'inputmode="numeric"')}${mfeld('ort', 'Ort', k.ort, B.kunde.ort)}</div>
-      ${mfeld('email', 'E-Mail <span class="hinweis">(optional – zum Verschicken der Rechnung)</span>', k.email, B.kunde.email, 'type="email"')}`;
+    const bestand = kundenBestand(ids);
+    const k = state.kunden.find((x) => x.id === (bestand.length ? ids.kundeNeu : ids.kunde)) || {};
+    if (bestand.length) {
+      titelFest = 'Deine Kunden';
+      textFest = `Aus deinen Rechnungen haben wir schon <strong>${bestand.length === 1 ? '1 Kunden' : `${bestand.length} Kunden`}</strong> übernommen: ${bestand.map((x) => `<span class="ein-chip an">${esc(x.name)}</span>`).join(' ')}<br>Möchtest du noch einen weiteren Kunden anlegen? Dann trag ihn unten ein – sonst einfach weiter.`;
+    }
+    // Mit übernommenen Kunden: neutrale Beispiele, damit das Feld nicht wie ein schon vorhandener Kunde aussieht
+    const mk = bestand.length ? { name: 'Name des weiteren Kunden', strasse: 'Straße und Hausnummer', plz: 'PLZ', ort: 'Ort', email: 'E-Mail-Adresse' } : B.kunde;
+    inhalt = `${mfeld('name', 'Name / Firma', k.name, mk.name)}
+      ${mfeld('strasse', 'Straße und Hausnummer', k.strasse, mk.strasse)}
+      <div class="reihe">${mfeld('plz', 'PLZ', k.plz, mk.plz, 'inputmode="numeric"')}${mfeld('ort', 'Ort', k.ort, mk.ort)}</div>
+      ${mfeld('email', 'E-Mail <span class="hinweis">(optional – zum Verschicken der Rechnung)</span>', k.email, mk.email, 'type="email"')}`;
   } else if (s.id === 'positionen') {
     const PN = positionenName();
     text = ton(`Nehmen wir an, ${B.annahme}. Ich hab dir mal ein paar <strong>${PN}</strong> ausgefüllt – überschreib sie mit deinen eigenen oder nimm erst mal das Muster.`, `Als Beispiel nehmen wir an, ${B.annahme.replace(/\s*\p{Extended_Pictographic}/gu, '')}. Wir haben einige <strong>${PN}</strong> vorausgefüllt. Überschreibe sie mit deinen eigenen oder übernimm das Muster. Jetzt kannst du deine erste Rechnung erstellen.`);
     const vorhanden = (ids.positionen || []).map((id) => leistung(id)).filter(Boolean);
-    const zeilen = Array.from({ length: Math.max(4, vorhanden.length) }, (_, i) => ({ l: vorhanden[i], m: (voll && einrichtungKontext ? null : B.positionen[i]) || { name: '', einheit: 'Stk.', preis: '' } }));
+    const importiert = einrichtungKontext ? [] : vorhanden.filter((l) => (ids.importPositionen || []).includes(l.id));
+    if (importiert.length) {
+      titelFest = `Deine ${PN}`;
+      textFest = `Aus deinen Rechnungen haben wir schon <strong>${importiert.length === 1 ? '1 Position' : `${importiert.length} Positionen`}</strong> übernommen – sie stehen unten. Möchtest du noch weitere anlegen? Dann trag sie in die leeren Zeilen ein – sonst einfach weiter.`;
+    }
+    const zeilen = Array.from({ length: importiert.length ? vorhanden.length + 2 : Math.max(4, vorhanden.length) },
+      (_, i) => ({ l: vorhanden[i], m: (importiert.length || (voll && einrichtungKontext) ? null : B.positionen[i]) || { name: '', einheit: 'Stk.', preis: '' } }));
     const preisAnzeige = (l) => (l ? zahl(brutto ? l.einzelpreis * (1 + Number(l.mwstSatz ?? 19) / 100) : l.einzelpreis) : '');
     inhalt = `<div class="ein-pos-kopf"><span>Bezeichnung</span><span>Einheit</span><span>${brutto ? 'Preis inkl. MwSt.' : 'Preis netto'} (€)</span><span>Kategorie</span></div>
       ${zeilen.map(({ l, m }, i) => `<div class="ein-pos" data-zeile="${i}">
@@ -1114,6 +1152,7 @@ async function starteEinrichtung(schritt = 0) {
           <button type="button" class="ein-chip neu" data-neue-pos>＋ Neue Position</button></div></div>
       <div id="ein-stunden">${mfeld('stunden', 'Wie viele Stunden an so einem Tag?', entwurf ? entwurf.stunden : stundenJetzt ? zahl(stundenJetzt) : '', String(mv.stunden || 5), 'inputmode="decimal" style="max-width:140px"')}
         <p class="hinweis">Damit du später noch weißt, wie lange du dran warst – und Azubi & Co. automatisch mitgerechnet werden.</p></div>
+      ${vorlageKopplungHtml(v)}
       <p class="hinweis">Mengen, Preise und Positionen kannst du später auf jeder Rechnung noch ändern.</p>`;
     if (einrichtungKontext) inhalt = auswahl('kunde', 'Für welchen Kunden?', [['', 'Für alle Kunden'], ...state.kunden.map((k) => [k.id, k.name])], ids.kunde || '') + inhalt;
   } else if (s.id === 'tage') {
@@ -1239,6 +1278,8 @@ async function starteEinrichtung(schritt = 0) {
   if (voll && VOLL_TEXT[s.id]) text = VOLL_TEXT[s.id];
   if (einrichtungKontext?.titel[s.id]) titel = einrichtungKontext.titel[s.id];
   if (einrichtungKontext?.text[s.id]) text = einrichtungKontext.text[s.id];
+  if (titelFest) titel = titelFest;
+  if (textFest) text = textFest;
   const mitMuster = s.id === 'tage' || voll ? false : !!$$('[data-muster]', Object.assign(document.createElement('div'), { innerHTML: inhalt })).length;
   const letzter = s.id === 'kasse';
   const abschluss = !letzter && schritt === SCHRITTE.length - 1 && (voll || !!einrichtungKontext);   // Vollversion endet nach der Vorlage
@@ -1533,7 +1574,14 @@ async function starteEinrichtung(schritt = 0) {
       await db.speichereProfil(neu); await ladeStammdaten();
       navigator.storage?.persist?.();
     }
-    if (s.id === 'kunde') {
+    if (s.id === 'kunde' && kundenBestand(ids).length) {
+      // Kunden kamen schon aus den hochgeladenen Rechnungen – ein weiterer ist freiwillig
+      if (t('name')) {
+        const alt = state.kunden.find((x) => x.id === ids.kundeNeu) || { angelegtAm: new Date().toISOString(), land: 'DE', kundennummer: `K-${String(state.kunden.length + 1).padStart(4, '0')}` };
+        const k = await db.speichere('kunden', { ...alt, name: t('name'), strasse: t('strasse'), plz: t('plz'), ort: t('ort'), email: t('email') });
+        await idsMerken({ kundeNeu: k.id, kunde: ids.kunde || k.id }); await ladeStammdaten();
+      } else if (!ids.kunde) await idsMerken({ kunde: kundenBestand(ids)[0].id });
+    } else if (s.id === 'kunde') {
       if (!t('name')) return fehler(leer);
       const alt = state.kunden.find((x) => x.id === ids.kunde) || { angelegtAm: new Date().toISOString(), land: 'DE', kundennummer: `K-${String(state.kunden.length + 1).padStart(4, '0')}` };
       const k = await db.speichere('kunden', { ...alt, name: t('name'), strasse: t('strasse'), plz: t('plz'), ort: t('ort'), email: t('email') });
@@ -1576,8 +1624,16 @@ async function starteEinrichtung(schritt = 0) {
       const stunde = l.einheit === 'Std.' || (l.einheit !== 'Tag' && (B.vorlage?.abrechnung || 'stunde') === 'stunde');
       const zielId = einrichtungKontext ? ids.vorlage : ids.vorlageZiel === 'neu' ? null : ids.vorlageZiel || ids.vorlage;
       const alt = state.projekte.find((x) => x.id === zielId) || { farbe: einrichtungKontext || ids.vorlage ? FARBEN[(state.projekte.length + 1) % FARBEN.length] : FARBEN[0], abrechenbar: true, archiviert: false };   // Hauptvorlage: gelb
+      const kopplung = d.kopplung || '';
       const v = await db.speichere('projekte', { ...alt, name: t('name'), kundeId: (einrichtungKontext ? d.kunde : ids.kunde) || null, leistungId: l.id,
-        abrechnung: stunde ? 'stunde' : 'tag', [stunde ? 'stundensatz' : 'tagessatz']: l.einzelpreis, extras, ...(arbeitszeit ? { arbeitszeit } : {}) });
+        abrechnung: stunde ? 'stunde' : 'tag', [stunde ? 'stundensatz' : 'tagessatz']: l.einzelpreis, extras, ...(arbeitszeit ? { arbeitszeit } : {}),
+        gekoppeltMit: kopplung.startsWith('nach:') ? kopplung.slice(5) : null,
+        ...(form.geschaeft ? { geschaeft: d.geschaeft === 'gewerbe' ? 'gewerbe' : null } : {}) });
+      // „ist die zweite Rechnung zu X“: X bekommt die Kopplung; alte Rückverweise auf diese Vorlage fallen weg
+      for (const x of state.projekte.filter((x) => x.id !== v.id)) {
+        const soll = kopplung === `zu:${x.id}` ? v.id : x.gekoppeltMit === v.id ? null : x.gekoppeltMit;
+        if (soll !== x.gekoppeltMit) await db.speichere('projekte', { ...x, gekoppeltMit: soll });
+      }
       const extra = ids.vorlage && v.id !== ids.vorlage && !einrichtungKontext ? [...new Set([...(ids.vorlagenExtra || []), v.id])] : ids.vorlagenExtra;
       await idsMerken({ vorlage: einrichtungKontext ? v.id : ids.vorlage || v.id, vorlagenExtra: extra, vorlageZiel: noch ? 'neu' : null }); await ladeStammdaten();
       if (noch) { toast(`Vorlage „${v.name}“ gespeichert.`); return starteEinrichtung(schritt); }
@@ -2501,16 +2557,46 @@ function kundeDialog(k, danach, ctx = {}) {
 async function zeigeProjekte() {
   const aktiv = state.projekte.filter((p) => !p.archiviert);
   const archiv = state.projekte.filter((p) => p.archiviert);
-  const zeile = (p) => `<li class="klickbar" data-id="${p.id}"><span class="punkt" style="background:${esc(p.farbe)}"></span>
-    <div class="haupt"><div class="titel">${esc(p.name)}</div><div class="unter">${esc(kunde(p.kundeId)?.name || 'wechselnde Kunden')} · ${satzText(p)}${p.extras?.length ? ' · + ' + p.extras.map((po) => esc(po.bezeichnung)).join(', ') : ''}${p.geschaeft === 'gewerbe' ? ' · gewerblich' : ''}</div>
-    ${projekt(p.gekoppeltMit) ? `<div class="unter vorlage-kopplung">🔗 + ${esc(projekt(p.gekoppeltMit).name)}</div>` : ''}</div>
-    ${p.abrechenbar === false ? '<span class="badge storniert" style="text-decoration:none">intern</span>' : ''}</li>`;
+  const offen = (await db.alle('zeiteintraege')).filter((z) => !z.rechnungId && istAbrechenbar(z));
+  const gf = (p) => (gewerbeAktiv() ? ` · ${p.geschaeft === 'gewerbe' ? esc(state.profil.nameGewerbe) : 'Hauptgeschäft'}` : '');
+  const karte = (p) => {
+    const pos = vorlagePositionen(p);
+    const netto = pos.reduce((a, x) => a + Math.round(x.menge * x.einzelpreis * 100), 0);
+    const nOffen = offen.filter((z) => z.projektId === p.id).length;
+    const partner = state.projekte.filter((x) => x.gekoppeltMit === p.id && x.id !== p.id);
+    const std = abrechnungVon(p) === 'stunde' ? stundenAus(zeitVon(p).start, zeitVon(p).ende, zeitVon(p).pauseMin) : 0;
+    return `<div class="vorlage-karte" style="--f:${esc(p.farbe)}">
+      <button type="button" class="vorlage-haupt" data-id="${p.id}">
+        <span class="vorlage-name"><span class="punkt" style="background:${esc(p.farbe)}"></span>${esc(p.name)}${p.abrechenbar === false ? ' <span class="badge storniert" style="text-decoration:none">intern</span>' : ''}</span>
+        <span class="vorlage-unter">${esc(kunde(p.kundeId)?.name || 'wechselnde Kunden')}${gf(p)}</span>
+        ${projekt(p.gekoppeltMit) ? `<span class="vorlage-unter vorlage-kopplung">🔗 + ${esc(projekt(p.gekoppeltMit).name)}</span>` : ''}
+        ${partner.length ? `<span class="vorlage-unter hinweis">🔗 zweite Rechnung zu ${partner.map((x) => esc(x.name)).join(', ')}</span>` : ''}
+        <span class="vorlage-unter">${pos.length} Position${pos.length === 1 ? '' : 'en'} · <b>${geld(netto)}</b> netto je Tag${std ? ` (${zahl(std)} Std.)` : ''}</span>
+      </button>
+      <div class="vorlage-fuss"><button type="button" class="primaer klein" data-rechnung="${p.id}">Rechnung daraus</button>
+        ${nOffen ? `<a class="link vorlage-offen" href="#zeit">${nOffen} offene${nOffen === 1 ? 'r' : ''} Tag${nOffen === 1 ? '' : 'e'} →</a>` : ''}</div>
+    </div>`;
+  };
   view.innerHTML = `
-    <div class="kopf"><button class="primaer" id="neu">+ Vorlage</button><div><h1>Rechnungsvorlagen</h1><p class="hinweis" style="margin:4px 0 0">Was immer wieder zusammen abgerechnet wird – mit festem oder wechselndem Kunden</p></div></div>
-    <div class="karte">${aktiv.length ? `<ul class="liste">${aktiv.map(zeile).join('')}</ul>` : '<div class="leer">Noch keine Rechnungsvorlagen.<br>Am einfachsten: im Kalender auf einen Arbeitstag tippen.</div>'}</div>
-    ${archiv.length ? `<h2>Archiviert</h2><div class="karte"><ul class="liste">${archiv.map(zeile).join('')}</ul></div>` : ''}`;
+    <div class="kopf vorlagen-kopf"><div><h1>Rechnungsvorlagen</h1><p class="hinweis" style="margin:4px 0 0">Was du immer wieder zusammen abrechnest – Kunde, Geschäft und Positionen. Daraus entsteht die Rechnung mit einem Klick oder über den <a class="link" href="#zeit">Kalender</a>.</p></div><button class="primaer akzent" id="neu">+ Neue Vorlage</button></div>
+    ${aktiv.length ? `<div class="vorlagen-raster">${aktiv.map(karte).join('')}</div>`
+      : '<div class="karte leer">Noch keine Rechnungsvorlagen.<br>Zum Beispiel „Editor“: Tagessatz pro Drehtag – gekoppelt mit „Schnittplatz“. Dann im Kalender nur noch die Tage antippen.<br><br><button class="primaer" id="neu2">Erste Vorlage anlegen</button></div>'}
+    ${archiv.length ? `<h2>Archiviert</h2><div class="karte"><ul class="liste">${archiv.map((p) => `<li class="klickbar" data-id="${p.id}"><span class="punkt" style="background:${esc(p.farbe)}"></span><div class="haupt"><div class="titel">${esc(p.name)}</div><div class="unter">${esc(kunde(p.kundeId)?.name || 'wechselnde Kunden')}</div></div></li>`).join('')}</ul></div>` : ''}`;
   $('#neu').onclick = () => projektDialog({});
-  $$('[data-id]', view).forEach((li) => li.onclick = () => projektDialog(projekt(li.dataset.id)));
+  $('#neu2')?.addEventListener('click', () => projektDialog({}));
+  $$('[data-id]', view).forEach((el) => el.onclick = () => projektDialog(projekt(el.dataset.id)));
+  $$('[data-rechnung]', view).forEach((b) => b.onclick = () => rechnungAusVorlage(projekt(b.dataset.rechnung)));
+}
+
+/** Ein virtueller Arbeitstag einer Vorlage (heute) – daraus entstehen Positionen und Kopplung wie im Kalender. */
+const vorlageTag = (p) => ({ ...vorbelegung(p, heute()), id: `vorlage-${p.id}` });
+const vorlagePositionen = (p) => positionenAusEintraegen([vorlageTag(p)], true).map(({ ids, ...x }) => ({ ...x, beschreibung: x.beschreibung.replace(/ – [^–]*$/, '') }));
+/** „Rechnung daraus“: neue E-Rechnung mit den Positionen der Vorlage (1 Tag); die gekoppelte Vorlage folgt danach. */
+function rechnungAusVorlage(p) {
+  if (!p) return;
+  state.vorlage = { typ: 'ausVorlage', vorlageId: p.id, name: p.name, kundeId: p.kundeId || '', geschaeft: p.geschaeft || null,
+    projektName: p.name, leistungsmonat: heute().slice(0, 7), positionen: vorlagePositionen(p) };
+  if (location.hash === '#rechnung-neu') route(); else location.hash = '#rechnung-neu';
 }
 
 /** Zuletzt angelegter Kunde (Vorgabe für neue Projekte); bei nur einem Kunden dieser. */
@@ -3516,8 +3602,8 @@ const letzterTagImMonat = (ym) => { const [y, m] = ym.split('-').map(Number); re
 
 /**
  * Letzter Check-up vor dem Erstellen (wie in der Buchhaltung): ein roter Pfeil wandert nacheinander über die
- * wichtigen Stellen, eine Sprechblase sagt, was zu prüfen ist. Läuft von selbst weiter (oder „Weiter ›“),
- * „Nochmal ändern“ bricht ab, erst „✓ Alles richtig“ erstellt.
+ * wichtigen Stellen, eine rote Sprechblase sagt, was zu prüfen ist. Jede Stelle wird direkt in der roten Blase
+ * bestätigt („✓ Check – weiter“), nichts läuft von selbst weiter. „Nochmal ändern“ bricht ab, erst der letzte Haken erstellt.
  * schritte: [{ ziel: Element, frage, info, warn?, dauer?, ende?, oben? }]
  */
 function pruefDurchgang(schritte, { okText, onOk }) {
@@ -3526,13 +3612,8 @@ function pruefDurchgang(schritte, { okText, onOk }) {
   const pfeil = document.createElement('div'); pfeil.className = 'checkup-pfeil';
   pfeil.innerHTML = '<svg viewBox="0 0 60 32" width="60" height="32" aria-hidden="true"><path d="M2 16h44M34 4l14 12-14 12" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const blase = document.createElement('div'); blase.className = 'checkup-blase'; blase.setAttribute('role', 'status'); blase.setAttribute('aria-live', 'polite');
-  const leiste = document.createElement('div'); leiste.className = 'checkup-leiste';
-  leiste.innerHTML = `<span class="checkup-schritt"></span><span class="trenner"></span>
-    <button type="button" class="klein" data-cu="zurueck">Nochmal ändern</button><button type="button" class="klein" data-cu="weiter">Weiter ›</button>
-    <button type="button" class="primaer checkup-ok" data-cu="ok" hidden>${esc(okText)}</button>`;
-  document.body.append(pfeil, blase, leiste);
-  let index = 0, timer = null, markiert = null;
-  const knopf = (n) => leiste.querySelector(`[data-cu="${n}"]`);
+  document.body.append(pfeil, blase);
+  let index = 0, markiert = null;
 
   function platzieren() {
     if (!markiert) return;
@@ -3555,28 +3636,25 @@ function pruefDurchgang(schritte, { okText, onOk }) {
     markiert = s.ziel; markiert.classList.add('checkup-ziel');
     markiert.scrollIntoView({ behavior: 'smooth', block: 'center' });
     pfeil.classList.toggle('runter', !!s.oben);
-    blase.innerHTML = `<b>${esc(s.frage)}</b><span>${esc(s.info || '')}</span>`;
+    blase.innerHTML = `<small class="checkup-schritt">Letzter Check ${index + 1} von ${schritte.length}</small><b>${esc(s.frage)}</b><span>${esc(s.info || '')}</span>
+      <div class="checkup-knoepfe">${s.ende ? `<button type="button" class="checkup-ok" data-cu="ok">${esc(okText)}</button>` : '<button type="button" class="checkup-weiter" data-cu="weiter">✓ Check – weiter</button>'}
+        <button type="button" class="checkup-zurueck" data-cu="zurueck">Nochmal ändern</button></div>`;
     blase.classList.toggle('warn', !!s.warn);
-    leiste.querySelector('.checkup-schritt').textContent = `Letzter Check ${index + 1} von ${schritte.length}`;
-    knopf('weiter').hidden = !!s.ende;
-    knopf('ok').hidden = !(s.ende || schritte[index + 1]?.oben);
+    blase.querySelector('[data-cu="weiter"]')?.addEventListener('click', weiter);
+    blase.querySelector('[data-cu="zurueck"]').onclick = beenden;
+    const ok = blase.querySelector('[data-cu="ok"]'); if (ok) ok.onclick = () => { beenden(); onOk(); };
     pfeil.classList.remove('rein'); void pfeil.offsetWidth; pfeil.classList.add('rein');
     platzieren(); [150, 380, 700].forEach((ms) => setTimeout(platzieren, ms));
-    clearTimeout(timer);
-    if (!s.ende) timer = setTimeout(weiter, s.dauer || 2000); else knopf('ok').focus({ preventScroll: true });
+    blase.querySelector('.checkup-knoepfe button').focus({ preventScroll: true });   // Enter = bestätigen
   }
   function weiter() { if (index < schritte.length - 1) { index++; zeigen(); } }
   function beenden() {
-    clearTimeout(timer);
     markiert?.classList.remove('checkup-ziel');
-    pfeil.remove(); blase.remove(); leiste.remove();
+    pfeil.remove(); blase.remove();
     document.removeEventListener('scroll', platzieren, true); removeEventListener('resize', platzieren);
     document.removeEventListener('keydown', taste); removeEventListener('hashchange', beenden);
   }
   function taste(e) { if (e.key === 'Escape') beenden(); }
-  knopf('weiter').onclick = () => { clearTimeout(timer); weiter(); };
-  knopf('zurueck').onclick = beenden;
-  knopf('ok').onclick = () => { beenden(); onOk(); };
   document.addEventListener('scroll', platzieren, { capture: true, passive: true }); addEventListener('resize', platzieren);   // capture: auch wenn ein inneres Element scrollt
   document.addEventListener('keydown', taste); addEventListener('hashchange', beenden);
   if (!schritte.length) { beenden(); return onOk(); }
@@ -3627,6 +3705,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
   const kopplung = alsAngebot ? null : state.kopplungen?.[0] || null;
   const ausAngebot = !alsAngebot && vorlage?.typ === 'angebot' ? vorlage : null;
   const abschlagVon = !alsAngebot && vorlage?.typ === 'abschlag' ? vorlage : null;
+  const ausVorlage = !alsAngebot && vorlage?.typ === 'ausVorlage' ? vorlage : null;   // „Rechnung daraus“ (Rechnungsvorlagen)
   // Schlussrechnung: bereits gestellte Abschlagsrechnungen zu diesem Angebot werden abgezogen
   const abschlaege = ausAngebot ? (await db.alle('rechnungen')).filter((x) => x.angebotId === ausAngebot.id && x.typ === 'abschlag' && x.status !== 'storniert')
     .sort((x, y) => x.datum.localeCompare(y.datum)).map(abschlagEintrag) : [];
@@ -3657,6 +3736,13 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
     manuell: { leistungsmonat: true, projektName: true, geschaeft: true }, geschaeft: kopplung.geschaeft,
   });
   const kandidaten = () => offen.filter((z) => kundeVon(z) === f.kundeId).sort((a, b) => a.datum.localeCompare(b.datum));
+  /** Aus Vorlage: geänderte Tage der Hauptposition (z. B. 3 Tage Editor) gelten auch für die gekoppelte Rechnung. */
+  const vorlageTagMitMenge = () => {
+    const tag = vorlageTag(projekt(ausVorlage.vorlageId));
+    const haupt = f.positionen.find((x) => x.haupt);
+    if (tag.art === 'tag' && haupt && num(haupt.menge) > 0) tag.tage = num(haupt.menge);
+    return tag;
+  };
 
   // Positionen aus den gewählten Zeiteinträgen neu aufbauen (freie Positionen bleiben erhalten)
   function syncZeit() {
@@ -3919,7 +4005,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
       ${istTest() ? testHinweisHtml(schonTests) : musterHinweisHtml()}
       ${kopplung ? `<div class="karte kopplung-hinweis">🔗 <strong>Zweite Rechnung zu ${esc(kopplung.vonNummer)}</strong> aus der Vorlage „${esc(kopplung.name)}“ – mit denselben Tagen (${esc(kopplung.leistungstage || '')}). Kurz prüfen und erstellen.${state.kopplungen.length > 1 ? ` Danach ${state.kopplungen.length === 2 ? 'kommt noch eine' : `kommen noch ${state.kopplungen.length - 1}`}.` : ''}
         <button type="button" class="link-btn" id="kopplung-weg">Diesmal überspringen</button></div>` : ''}
-      <div class="kopf"><h1>${titel}${vorlage ? ` <span class="hinweis">(${ausAngebot || abschlagVon ? 'zu Angebot' : 'Kopie von'} ${esc(vorlage.nummer)})</span>` : ''}</h1><a class="btn" id="neu-abbrechen" href="${alsAngebot ? '#angebote' : ausAngebot ? `#angebot?id=${ausAngebot.id}` : kopplung ? `#rechnung?id=${kopplung.vonId}` : '#rechnungen'}">Abbrechen</a></div>
+      <div class="kopf"><h1>${titel}${ausVorlage ? ` <span class="hinweis">(aus Vorlage „${esc(ausVorlage.name)}“)</span>` : vorlage ? ` <span class="hinweis">(${ausAngebot || abschlagVon ? 'zu Angebot' : 'Kopie von'} ${esc(vorlage.nummer)})</span>` : ''}</h1><a class="btn" id="neu-abbrechen" href="${alsAngebot ? '#angebote' : ausAngebot ? `#angebot?id=${ausAngebot.id}` : kopplung ? `#rechnung?id=${kopplung.vonId}` : '#rechnungen'}">Abbrechen</a></div>
       <p class="blatt-spruch">${spruch}</p>
       <div class="blatt-editor">
         <div class="ein-plus blatt-plus"><span class="hinweis">Noch was dazu?</span>
@@ -3977,7 +4063,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
       const blatt = $('#blatt');
       const s = berechne(r.positionen, r.steuerart, r.rabattProzent);
       const k = r.kunde || {};
-      const folgt = alsAngebot || kopplung ? [] : [...new Set(f.gewaehlt.map((z) => projekt(z.projektId)?.gekoppeltMit).filter((id) => projekt(id)))].map((id) => projekt(id).name);
+      const folgt = alsAngebot || kopplung ? [] : [...new Set([...f.gewaehlt.map((z) => projekt(z.projektId)?.gekoppeltMit), ausVorlage && projekt(ausVorlage.vorlageId)?.gekoppeltMit].filter((id) => projekt(id)))].map((id) => projekt(id).name);
       const wer = alsAngebot ? 'das Angebot' : 'die Rechnung';
       pruefDurchgang([
         ...(gewerbeAktiv() ? [{ ziel: $('.blatt-kopf > div', blatt), frage: 'Richtiges Geschäftsfeld?', info: r.absender.name }] : []),
@@ -4022,7 +4108,7 @@ async function zeigeNeueRechnung(params, alsAngebot = false) {
           location.hash = `#rechnung?id=${kopplung.vonId}`;
           return;
         }
-        const naechste = !vorlage && !ausAngebot && !abschlagVon ? kopplungenFuer(rechnung, f.gewaehlt) : [];
+        const naechste = ausVorlage ? kopplungenFuer(rechnung, [vorlageTagMitMenge()]) : !vorlage && !ausAngebot && !abschlagVon ? kopplungenFuer(rechnung, f.gewaehlt) : [];
         if (naechste.length) {
           state.kopplungen = naechste;
           toast(`E-Rechnung ${rechnung.nummer} erstellt – jetzt die gekoppelte Rechnung.`);
